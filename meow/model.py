@@ -71,14 +71,14 @@ def _normalize_region_grid(value: object, *, allow_empty: bool = False) -> Draft
                 f"{row_index + 1}행은 {len(row)}칸"
             )
 
-        normalized_row: list[str | None] = []
-        for col_index, label in enumerate(row):
-            normalized_row.append(
+        rows.append(
+            tuple(
                 None
                 if allow_empty and label is None
                 else _normalize_region_label(label, row_index, col_index)
+                for col_index, label in enumerate(row)
             )
-        rows.append(tuple(normalized_row))
+        )
 
     return tuple(rows)
 
@@ -100,11 +100,6 @@ def create_puzzle(grid: object) -> Puzzle:
                     f"R{row_index + 1}C{column_index + 1}의 영역 라벨을 입력하세요."
                 )
     return Puzzle(normalized)
-
-
-def _ordered_labels(grid: RegionGrid) -> tuple[str, ...]:
-    # dict insertion order gives a stable row-major region order.
-    return tuple(dict.fromkeys(label for row in grid for label in row))
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -129,29 +124,25 @@ class Puzzle:
     def __init__(self, region_grid: object):
         grid = _normalize_region_grid(region_grid)
         size = len(grid)
-        labels = _ordered_labels(grid)
+        rows: tuple[Unit, ...] = tuple(
+            tuple((row, col) for col in range(size)) for row in range(size)
+        )
+        cols = tuple(zip(*rows, strict=True))
+        cells = tuple(cell for row in rows for cell in row)
+        cells_by_label: dict[str, list[Cell]] = {}
+        for cell in cells:
+            row, col = cell
+            cells_by_label.setdefault(grid[row][col], []).append(cell)
+        labels = tuple(cells_by_label)
         if len(labels) != size:
             raise InvalidRegionMapError(
                 f"{size}×{size} 영역 맵에는 정확히 {size}개 영역이 있어야 합니다: "
                 f"{len(labels)}개"
             )
-        cells: Unit = tuple((row, col) for row in range(size) for col in range(size))
-        rows: tuple[Unit, ...] = tuple(
-            tuple((row, col) for col in range(size)) for row in range(size)
-        )
-        cols: tuple[Unit, ...] = tuple(
-            tuple((row, col) for row in range(size)) for col in range(size)
-        )
-
-        label_indices = {label: index for index, label in enumerate(labels)}
+        regions = tuple(tuple(group) for group in cells_by_label.values())
         region_index_by_cell = {
-            cell: label_indices[grid[cell[0]][cell[1]]] for cell in cells
+            cell: index for index, region in enumerate(regions) for cell in region
         }
-        regions: tuple[Unit, ...] = tuple(
-            tuple(cell for cell in cells if region_index_by_cell[cell] == index)
-            for index in range(size)
-        )
-        units = rows + cols + regions
         conflicts: dict[Cell, frozenset[Cell]] = {}
         for cell in cells:
             row, col = cell
@@ -170,7 +161,7 @@ class Puzzle:
         object.__setattr__(self, "rows", rows)
         object.__setattr__(self, "cols", cols)
         object.__setattr__(self, "regions", regions)
-        object.__setattr__(self, "units", units)
+        object.__setattr__(self, "units", rows + cols + regions)
         object.__setattr__(self, "conflicts", MappingProxyType(conflicts))
         object.__setattr__(
             self,

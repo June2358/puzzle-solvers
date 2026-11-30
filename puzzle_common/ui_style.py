@@ -55,25 +55,20 @@ class Fonts:
     info: pygame.font.Font
 
 
-def _load_bundled_font(path: Path, size: int) -> pygame.font.Font:
-    """Load one exact bundled Pretendard weight."""
-
-    return pygame.font.Font(str(path), size)
-
-
 def get_fonts(*, number_size: int = 36, candidate_size: int = 13) -> Fonts:
     """Create deterministic font roles shared by Desktop and Web."""
 
     if not pygame.font.get_init():
         pygame.font.init()
+    regular, semibold = str(_REGULAR_FONT_PATH), str(_SEMIBOLD_FONT_PATH)
     return Fonts(
-        number=_load_bundled_font(_SEMIBOLD_FONT_PATH, number_size),
-        body=_load_bundled_font(_REGULAR_FONT_PATH, 17),
-        candidate=_load_bundled_font(_REGULAR_FONT_PATH, candidate_size),
-        button=_load_bundled_font(_SEMIBOLD_FONT_PATH, 17),
-        heading=_load_bundled_font(_SEMIBOLD_FONT_PATH, 19),
-        title=_load_bundled_font(_SEMIBOLD_FONT_PATH, 25),
-        info=_load_bundled_font(_REGULAR_FONT_PATH, 15),
+        number=pygame.font.Font(semibold, number_size),
+        body=pygame.font.Font(regular, 17),
+        candidate=pygame.font.Font(regular, candidate_size),
+        button=pygame.font.Font(semibold, 17),
+        heading=pygame.font.Font(semibold, 19),
+        title=pygame.font.Font(semibold, 25),
+        info=pygame.font.Font(regular, 15),
     )
 
 

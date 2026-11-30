@@ -18,8 +18,7 @@ def _clear_build_directory(path: Path) -> None:
         build_root != PROJECT_ROOT.resolve() / "build"
         or path != WEB_OUTPUT
         or resolved != path.absolute()
-        or resolved == build_root
-        or not resolved.is_relative_to(build_root)
+        or resolved != build_root / "web"
     ):
         raise RuntimeError(
             f"지정된 빌드 하위 디렉터리만 삭제할 수 있습니다: {resolved}"

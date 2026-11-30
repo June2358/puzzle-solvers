@@ -49,48 +49,33 @@ def _draw_cat(
     if size < 18:
         radius = max(2, size // 4)
         pygame.draw.circle(screen, color, rect.center, radius)
-        pygame.draw.polygon(
-            screen,
-            color,
-            (
-                (center_x - radius, center_y - radius // 2),
-                (center_x - radius, center_y - radius * 2),
-                (center_x, center_y - radius),
-            ),
-        )
-        pygame.draw.polygon(
-            screen,
-            color,
-            (
-                (center_x + radius, center_y - radius // 2),
-                (center_x + radius, center_y - radius * 2),
-                (center_x, center_y - radius),
-            ),
-        )
+        for side in (-1, 1):
+            ear_x = center_x + side * radius
+            pygame.draw.polygon(
+                screen,
+                color,
+                (
+                    (ear_x, center_y - radius // 2),
+                    (ear_x, center_y - radius * 2),
+                    (center_x, center_y - radius),
+                ),
+            )
         return
 
     radius = max(5, round(size * 0.27))
     head_y = center_y + round(size * 0.04)
     ear_height = max(4, round(size * 0.23))
     ear_spread = max(4, round(size * 0.2))
-    pygame.draw.polygon(
-        screen,
-        color,
-        (
-            (center_x - radius + 2, head_y - radius // 2),
-            (center_x - ear_spread, head_y - radius - ear_height),
-            (center_x - 1, head_y - radius + 2),
-        ),
-    )
-    pygame.draw.polygon(
-        screen,
-        color,
-        (
-            (center_x + radius - 2, head_y - radius // 2),
-            (center_x + ear_spread, head_y - radius - ear_height),
-            (center_x + 1, head_y - radius + 2),
-        ),
-    )
+    for side in (-1, 1):
+        pygame.draw.polygon(
+            screen,
+            color,
+            (
+                (center_x + side * (radius - 2), head_y - radius // 2),
+                (center_x + side * ear_spread, head_y - radius - ear_height),
+                (center_x + side, head_y - radius + 2),
+            ),
+        )
     pygame.draw.circle(screen, color, (center_x, head_y), radius)
 
     face = WHITE
@@ -112,39 +97,19 @@ def _draw_cat(
     whisker_length = max(4, radius // 2)
     for offset in (-2, 2):
         y = nose_y + offset
-        pygame.draw.line(
-            screen,
-            face,
-            (center_x - 3, y),
-            (center_x - 3 - whisker_length, y + offset // 2),
-            1,
-        )
-        pygame.draw.line(
-            screen,
-            face,
-            (center_x + 3, y),
-            (center_x + 3 + whisker_length, y + offset // 2),
-            1,
-        )
+        for side in (-1, 1):
+            x = center_x + side * 3
+            pygame.draw.line(
+                screen, face, (x, y), (x + side * whisker_length, y + offset // 2)
+            )
 
 
 def _draw_x(screen: pygame.Surface, rect: pygame.Rect, color: Color) -> None:
     padding = max(2, rect.width // 5)
     width = max(1, rect.width // 13)
-    pygame.draw.line(
-        screen,
-        color,
-        (rect.left + padding, rect.top + padding),
-        (rect.right - padding, rect.bottom - padding),
-        width,
-    )
-    pygame.draw.line(
-        screen,
-        color,
-        (rect.right - padding, rect.top + padding),
-        (rect.left + padding, rect.bottom - padding),
-        width,
-    )
+    inner = rect.inflate(-2 * padding, -2 * padding)
+    pygame.draw.line(screen, color, inner.topleft, inner.bottomright, width)
+    pygame.draw.line(screen, color, inner.topright, inner.bottomleft, width)
 
 
 def _fit_text(text: str, font: pygame.font.Font, width: int) -> str:
@@ -235,28 +200,22 @@ def draw_board(
         width=1,
     )
     width = max(2, min(4, layout.cell_size // 12))
-    for row in range(view.size):
-        for boundary in range(view.size + 1):
-            if (
-                boundary in (0, view.size)
-                or view.regions[row][boundary - 1] != view.regions[row][boundary]
-            ):
-                x = layout.board_rect.left + boundary * layout.cell_size
-                y = layout.board_rect.top + row * layout.cell_size
+    for row, regions in enumerate(view.regions):
+        for column, region in enumerate(regions):
+            rect = layout.cell_rect((row, column))
+            if column == 0 or regions[column - 1] != region:
                 pygame.draw.line(
-                    screen, GRID_REGION_LINE, (x, y), (x, y + layout.cell_size), width
+                    screen, GRID_REGION_LINE, rect.topleft, rect.bottomleft, width
                 )
-    for column in range(view.size):
-        for boundary in range(view.size + 1):
-            if (
-                boundary in (0, view.size)
-                or view.regions[boundary - 1][column] != view.regions[boundary][column]
-            ):
-                x = layout.board_rect.left + column * layout.cell_size
-                y = layout.board_rect.top + boundary * layout.cell_size
+            if row == 0 or view.regions[row - 1][column] != region:
                 pygame.draw.line(
-                    screen, GRID_REGION_LINE, (x, y), (x + layout.cell_size, y), width
+                    screen, GRID_REGION_LINE, rect.topleft, rect.topright, width
                 )
+    board = layout.board_rect
+    pygame.draw.line(screen, GRID_REGION_LINE, board.topright, board.bottomright, width)
+    pygame.draw.line(
+        screen, GRID_REGION_LINE, board.bottomleft, board.bottomright, width
+    )
     if selected_cell is not None:
         row, column = selected_cell
         if not 0 <= row < view.size or not 0 <= column < view.size:

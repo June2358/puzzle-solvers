@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from .topology import CELLS, SIZE, UNITS, Cell
+from .topology import CELLS, PEERS, SIZE, Cell
 
 type Grid = tuple[tuple[int, ...], ...]
 
@@ -42,8 +42,8 @@ def validate_grid(grid: object) -> Grid:
                 f"{row_index + 1}행은 정확히 {SIZE}개 값이어야 합니다: {len(row)}개"
             )
 
-        normalized_row: list[int] = []
-        for col_index, value in enumerate(row):
+        normalized_row = tuple(row)
+        for col_index, value in enumerate(normalized_row):
             if type(value) is not int:
                 raise InvalidBoardError(
                     f"R{row_index + 1}C{col_index + 1}은 정수여야 합니다."
@@ -52,31 +52,24 @@ def validate_grid(grid: object) -> Grid:
                 raise InvalidBoardError(
                     f"R{row_index + 1}C{col_index + 1}은 0~{SIZE}여야 합니다: {value}"
                 )
-            normalized_row.append(value)
-        normalized_rows.append(tuple(normalized_row))
+        normalized_rows.append(normalized_row)
 
     return tuple(normalized_rows)
 
 
 def _find_conflicts_in_valid_grid(grid: Grid) -> frozenset[Cell]:
-    conflicts: set[Cell] = set()
-    for unit in UNITS:
-        cells_by_value: dict[int, list[Cell]] = {}
-        for row, col in unit:
-            value = grid[row][col]
-            if value != 0:
-                cells_by_value.setdefault(value, []).append((row, col))
-        for cells in cells_by_value.values():
-            if len(cells) > 1:
-                conflicts.update(cells)
-    return frozenset(conflicts)
+    return frozenset(
+        (row, col)
+        for row, col in CELLS
+        if (value := grid[row][col])
+        and any(grid[r][c] == value for r, c in PEERS[(row, col)])
+    )
 
 
 def find_conflicting_cells(grid: object) -> frozenset[Cell]:
     """Return every cell participating in a row, column, or box conflict."""
 
-    normalized = validate_grid(grid)
-    return _find_conflicts_in_valid_grid(normalized)
+    return _find_conflicts_in_valid_grid(validate_grid(grid))
 
 
 @dataclass(frozen=True, slots=True)

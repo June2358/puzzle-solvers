@@ -4,7 +4,7 @@ from puzzle_common.board import region_palette
 from puzzle_common.coordinates import cell_name
 from puzzle_common.engine import LogicStatus, SolveResult
 from puzzle_common.presentation import FrameKind, PlaybackFrame, describe_frame
-from puzzle_common.ui_style import ACCENT, BLACK, GRAY, ORANGE, PRIMARY_DARK, RED, WHITE
+from puzzle_common.ui_style import ACCENT, BLACK, GRAY, ORANGE, PRIMARY_DARK, RED
 from puzzle_common.view import (
     BoardView,
     CellMark,
@@ -14,7 +14,7 @@ from puzzle_common.view import (
     PlaybackDetails,
 )
 
-from .model import normalize_draft
+from .model import Cell, normalize_draft
 from .solve_types import SOLVER_ALGORITHM_LABELS, TECHNIQUE_LABELS, Deduction, UnitKind
 from .state import CellState, LogicSnapshot
 
@@ -30,11 +30,7 @@ def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
     deduction = frame.deduction
     if deduction is not None:
         region_indices = tuple(
-            dict.fromkeys(
-                ref.index
-                for ref in deduction.evidence_units
-                if ref.kind is UnitKind.REGION
-            )
+            ref.index for ref in deduction.evidence_units if ref.kind is UnitKind.REGION
         )
     elif frame.kind in (FrameKind.LOGIC_END, FrameKind.PROBE_END) and (
         frame.status is LogicStatus.CONTRADICTION
@@ -52,7 +48,12 @@ def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
             tuple(int(status is CellState.CAT) for status in row)
             for row in snapshot.status_grid
         ),
-        excluded=frozenset(cell for cell in puzzle.cells if snapshot.is_excluded(cell)),
+        excluded=frozenset(
+            (r, c)
+            for r, row in enumerate(snapshot.status_grid)
+            for c, status in enumerate(row)
+            if status is CellState.EXCLUDED
+        ),
         placements=tuple((cell, None) for cell in deduction.placements)
         if deduction
         else (),
@@ -85,11 +86,10 @@ def validate_frame(grid: Grid, frame: PlaybackFrame) -> None:
         and not isinstance(frame.contradiction, str)
     ):
         raise TypeError("MEOW 추론과 모순 설명이 필요합니다.")
-    for decision in (
-        *frame.candidates,
-        *((frame.assumption,) if frame.assumption is not None else ()),
-    ):
+    for decision in frame.candidates:
         frame.snapshot.puzzle.validate_cell(decision)
+    if frame.assumption is not None:
+        frame.snapshot.puzzle.validate_cell(frame.assumption)
 
 
 def _palette(grid: Grid):
@@ -117,39 +117,34 @@ def editor_view(grid: Grid) -> BoardView:
 
 
 def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
-    data = frame_data(grid, frame)
     palette = _palette(grid)
-    placed = {cell for cell, _ in data.placements}
-    removed = {cell for cell, _ in data.eliminations}
+    placed = set(frame.deduction.placements) if frame.deduction else set()
+    removed = set(frame.deduction.exclusions) if frame.deduction else set()
     active = frame.active_assumption
-    rows = []
-    for row, values in enumerate(data.values):
-        cells = []
-        for column, value in enumerate(values):
-            cell = (row, column)
-            marks = ()
-            if value:
-                color = (
-                    ORANGE
-                    if cell == active
-                    else ACCENT
-                    if cell in placed
-                    else PRIMARY_DARK
-                )
-                marks = (CellMark(kind="cat", text=str(value), color=color),)
-            elif cell in data.excluded:
-                marks = (
-                    CellMark(kind="cross", color=RED if cell in removed else GRAY),
-                )
-            cells.append(
-                CellView(
-                    background=palette.get(grid[row][column], WHITE),
-                    marks=marks,
-                    outline=ORANGE if cell == active else None,
-                )
+
+    def cell_view(cell: Cell) -> CellView:
+        r, c = cell
+        status = frame.snapshot.status_grid[r][c]
+        marks = ()
+        if status is CellState.CAT:
+            color = ACCENT if cell in placed else PRIMARY_DARK
+            marks = (
+                CellMark(
+                    kind="cat", text="1", color=ORANGE if cell == active else color
+                ),
             )
-        rows.append(tuple(cells))
-    return BoardView(data.source, tuple(rows), grid)
+        elif status is CellState.EXCLUDED:
+            marks = (CellMark(kind="cross", color=RED if cell in removed else GRAY),)
+        return CellView(
+            background=palette[grid[r][c]],
+            marks=marks,
+            outline=ORANGE if cell == active else None,
+        )
+
+    cells = tuple(
+        tuple(cell_view(cell) for cell in row) for row in frame.snapshot.puzzle.rows
+    )
+    return BoardView(frame.snapshot, cells, grid)
 
 
 def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackDetails:

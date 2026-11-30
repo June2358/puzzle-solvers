@@ -36,7 +36,7 @@ def locked_candidate_targets[Cell](
     indices = {target_index(cell) for cell in evidence}
     if len(indices) != 1:
         return None
-    index = min(indices)
+    (index,) = indices
     targets = tuple(
         cell for cell in target_units[index] if cell not in source and is_possible(cell)
     )

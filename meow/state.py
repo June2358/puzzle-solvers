@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import combinations
 
 from puzzle_common.constraints import has_distinct_representatives
+from puzzle_common.coordinates import cell_name
 
-from .model import Cell, Puzzle
+from .model import Cell, Puzzle, Unit
 
 
 class CellState(StrEnum):
@@ -44,30 +45,6 @@ def _normalize_status_grid(puzzle: Puzzle, value: object) -> StatusGrid:
     return tuple(rows)
 
 
-def _cells_with(
-    puzzle: Puzzle,
-    grid: StatusGrid | list[list[CellState]],
-    status: CellState,
-) -> tuple[Cell, ...]:
-    return tuple(cell for cell in puzzle.cells if grid[cell[0]][cell[1]] == status)
-
-
-def _filter_unit(
-    puzzle: Puzzle,
-    grid: StatusGrid | list[list[CellState]],
-    unit: Iterable[Cell],
-    status: CellState,
-) -> tuple[Cell, ...]:
-    if isinstance(unit, (str, bytes)):
-        raise TypeError("unit은 셀 좌표의 iterable이어야 합니다.")
-    cells: list[Cell] = []
-    for raw_cell in unit:
-        cell = puzzle.validate_cell(raw_cell)
-        if grid[cell[0]][cell[1]] == status:
-            cells.append(cell)
-    return tuple(cells)
-
-
 @dataclass(frozen=True, slots=True)
 class LogicSnapshot:
     """An immutable board image safe to hand to deduction finders."""
@@ -86,11 +63,19 @@ class LogicSnapshot:
 
     @property
     def possible_cells(self) -> tuple[Cell, ...]:
-        return _cells_with(self.puzzle, self.status_grid, CellState.POSSIBLE)
+        return tuple(
+            (r, c)
+            for r, c in self.puzzle.cells
+            if self.status_grid[r][c] is CellState.POSSIBLE
+        )
 
     @property
     def cats(self) -> frozenset[Cell]:
-        return frozenset(_cells_with(self.puzzle, self.status_grid, CellState.CAT))
+        return frozenset(
+            (r, c)
+            for r, c in self.puzzle.cells
+            if self.status_grid[r][c] is CellState.CAT
+        )
 
     def status_at(self, cell: Cell) -> CellState:
         row, col = self.puzzle.validate_cell(cell)
@@ -105,11 +90,29 @@ class LogicSnapshot:
     def is_cat(self, cell: Cell) -> bool:
         return self.status_at(cell) is CellState.CAT
 
+    def _filter_unit(self, unit: Iterable[Cell], status: CellState) -> tuple[Cell, ...]:
+        if isinstance(unit, (str, bytes)):
+            raise TypeError("unit은 셀 좌표의 iterable이어야 합니다.")
+        cells = map(self.puzzle.validate_cell, unit)
+        return tuple((r, c) for r, c in cells if self.status_grid[r][c] is status)
+
     def candidates_for(self, unit: Iterable[Cell]) -> tuple[Cell, ...]:
-        return _filter_unit(self.puzzle, self.status_grid, unit, CellState.POSSIBLE)
+        return self._filter_unit(unit, CellState.POSSIBLE)
 
     def cats_in(self, unit: Iterable[Cell]) -> tuple[Cell, ...]:
-        return _filter_unit(self.puzzle, self.status_grid, unit, CellState.CAT)
+        return self._filter_unit(unit, CellState.CAT)
+
+    def open_units(self, units: tuple[Unit, ...]) -> Iterator[tuple[int, Unit, Unit]]:
+        """Yield each unfilled puzzle unit and its available cells in board order."""
+        cats = self.cats
+        for index, unit in enumerate(units):
+            if cats.isdisjoint(unit):
+                candidates = tuple(
+                    (r, c)
+                    for r, c in unit
+                    if self.status_grid[r][c] is CellState.POSSIBLE
+                )
+                yield index, unit, candidates
 
     def has_contradiction(self) -> bool:
         return self.contradiction_message() is not None
@@ -117,11 +120,11 @@ class LogicSnapshot:
     def contradiction_message(self) -> str | None:
         """Report conflicts, empty units, or impossible region-to-line matching."""
 
-        for first, second in combinations(sorted(self.cats), 2):
+        cats = self.cats
+        for first, second in combinations(sorted(cats), 2):
             if second in self.puzzle.conflicts[first]:
                 return (
-                    f"R{first[0] + 1}C{first[1] + 1}과 "
-                    f"R{second[0] + 1}C{second[1] + 1}의 고양이가 충돌합니다."
+                    f"{cell_name(first)}과 {cell_name(second)}의 고양이가 충돌합니다."
                 )
 
         named_groups = (
@@ -130,31 +133,26 @@ class LogicSnapshot:
             ("색상 영역", self.puzzle.regions),
         )
         pending_single = False
+        active_regions = []
         for name, units in named_groups:
-            for index, unit in enumerate(units):
-                if self.cats_in(unit):
-                    continue
-                candidates = self.candidates_for(unit)
+            for index, _, candidates in self.open_units(units):
                 if not candidates:
                     if name == "색상 영역":
                         return "표시된 색상 영역에 고양이를 놓을 칸이 없습니다."
                     return f"{name} {index + 1}에 가능한 칸이 없습니다."
                 pending_single |= len(candidates) == 1
+                if name == "색상 영역":
+                    active_regions.append(candidates)
 
         # Preserve direct deductions in the trace before testing remaining domains.
         if pending_single or any(
             self.is_possible(cell)
-            for cat in self.cats
+            for cat in cats
             for cell in self.puzzle.conflicts[cat]
         ):
             return None
-        active_regions = tuple(
-            self.candidates_for(region)
-            for region in self.puzzle.regions
-            if not self.cats_in(region)
-        )
         for axis, name in enumerate(("행", "열")):
-            occupied = {cell[axis] for cell in self.cats}
+            occupied = {cell[axis] for cell in cats}
             domains = tuple(
                 sum(1 << index for index in {cell[axis] for cell in region} - occupied)
                 for region in active_regions
@@ -182,9 +180,7 @@ class LogicState:
         if not isinstance(puzzle, Puzzle):
             raise TypeError("LogicState는 Puzzle에서 생성해야 합니다.")
         self.puzzle = puzzle
-        self._statuses = [
-            [CellState.POSSIBLE for _ in range(puzzle.size)] for _ in range(puzzle.size)
-        ]
+        self._statuses = [[CellState.POSSIBLE] * puzzle.size for _ in puzzle.rows]
 
     @classmethod
     def from_snapshot(cls, snapshot: LogicSnapshot) -> LogicState:
@@ -196,7 +192,7 @@ class LogicState:
 
     @property
     def status_grid(self) -> StatusGrid:
-        return tuple(tuple(row) for row in self._statuses)
+        return tuple(map(tuple, self._statuses))
 
     def exclude(self, cell: Cell) -> bool:
         """Mark a possible cell excluded; return whether state changed."""
@@ -224,13 +220,17 @@ class LogicState:
                 f"제외된 R{row + 1}C{col + 1}에는 고양이를 놓을 수 없습니다."
             )
 
-        cats = frozenset(_cells_with(self.puzzle, self._statuses, CellState.CAT))
-        conflicting_cats = cats & self.puzzle.conflicts[normalized]
-        if conflicting_cats:
-            other_row, other_col = min(conflicting_cats)
+        conflict = min(
+            (
+                (r, c)
+                for r, c in self.puzzle.conflicts[normalized]
+                if self._statuses[r][c] is CellState.CAT
+            ),
+            default=None,
+        )
+        if conflict is not None:
             raise InvalidStateTransitionError(
-                f"R{row + 1}C{col + 1}은 이미 놓인 "
-                f"R{other_row + 1}C{other_col + 1}과 충돌합니다."
+                f"{cell_name(normalized)}은 이미 놓인 {cell_name(conflict)}과 충돌합니다."
             )
 
         self._statuses[row][col] = CellState.CAT

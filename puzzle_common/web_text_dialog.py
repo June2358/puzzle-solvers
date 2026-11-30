@@ -64,26 +64,15 @@ class WebTextDialog:
         self._keyboard_target = None
         self._keyboard_proxy = None
         try:
-            self._build(
-                title=title,
-                description=description,
-                text=text,
-                editable=editable,
-            )
+            self._build(title, description, text, editable)
         except Exception as exc:
-            self._remove_partial_overlay()
+            with suppress(Exception):
+                self._remove_overlay()
             raise WebTextDialogError(
                 "브라우저 텍스트 입력 창을 열 수 없습니다."
             ) from exc
 
-    def _build(
-        self,
-        *,
-        title: str,
-        description: str,
-        text: str,
-        editable: bool,
-    ) -> None:
+    def _build(self, title: str, description: str, text: str, editable: bool) -> None:
         existing = self._document.getElementById(_OVERLAY_ID)
         if existing:
             existing.remove()
@@ -264,22 +253,29 @@ class WebTextDialog:
     def close(self) -> None:
         """Remove the overlay and return focus to the pygame canvas when possible."""
 
-        overlay = self._overlay
-        if overlay is None:
+        if self._overlay is None:
             return
         try:
-            self._remove_keyboard_handlers()
-            overlay.remove()
+            self._remove_overlay()
         except Exception as exc:
             raise WebTextDialogError(
                 "브라우저 텍스트 입력 창을 닫을 수 없습니다."
             ) from exc
         finally:
-            self._overlay = None
-            self._textarea = None
-            self._error = None
-            self._focusable = []
-            self._focus_canvas()
+            with suppress(Exception):
+                canvas = self._document.querySelector("canvas")
+                if canvas:
+                    canvas.focus()
+
+    def _remove_overlay(self) -> None:
+        overlay = self._overlay
+        self._overlay = self._textarea = self._error = None
+        self._focusable.clear()
+        try:
+            self._remove_keyboard_handlers()
+        finally:
+            if overlay is not None:
+                overlay.remove()
 
     def _remove_keyboard_handlers(self) -> None:
         proxy = self._keyboard_proxy
@@ -290,22 +286,3 @@ class WebTextDialog:
         proxy.destroy()
         self._keyboard_proxy = None
         self._keyboard_target = None
-
-    def _focus_canvas(self) -> None:
-        with suppress(Exception):
-            canvas = self._document.querySelector("canvas")
-            if canvas:
-                canvas.focus()
-
-    def _remove_partial_overlay(self) -> None:
-        with suppress(Exception):
-            self._remove_keyboard_handlers()
-        overlay = self._overlay
-        self._overlay = None
-        self._textarea = None
-        self._error = None
-        self._focusable = []
-        if overlay is None:
-            return
-        with suppress(Exception):
-            overlay.remove()

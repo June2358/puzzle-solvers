@@ -24,16 +24,11 @@ def save_draft(definition: PuzzleDefinition, grid: Grid) -> None:
 
 def load_drafts(definitions: Iterable[PuzzleDefinition]) -> dict[str, Grid]:
     restored = {}
-    if is_web_runtime():
-        for definition in definitions:
-            try:
-                text = browser_window().sessionStorage.getItem(
-                    _KEY_PREFIX + definition.key
-                )
-                if text:
-                    restored[definition.key] = definition.normalize(
-                        json.loads(str(text))
-                    )
-            except Exception:
-                continue
+    if not is_web_runtime():
+        return restored
+    for definition in definitions:
+        with suppress(Exception):
+            text = browser_window().sessionStorage.getItem(_KEY_PREFIX + definition.key)
+            if text:
+                restored[definition.key] = definition.normalize(json.loads(str(text)))
     return restored

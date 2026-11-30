@@ -25,7 +25,7 @@ UNSOLVABLE_MESSAGE = (
 
 def _menu_size() -> tuple[int, int]:
     viewport = browser_viewport()
-    width, height = get_board_layout(9).window_size
+    width, height = get_board_layout(9, viewport).window_size
     return width, max(400, min(700, viewport[1])) if viewport else height
 
 
@@ -86,16 +86,15 @@ class PuzzleSelector:
         self.screen.blit(
             title, title.get_rect(center=(self.panel.centerx, self.panel.y + 40))
         )
-        for index, button in enumerate(self.buttons):
+        for button in self.buttons:
             button.draw(self.screen)
-            if index == self.selected:
-                pygame.draw.rect(
-                    self.screen,
-                    PRIMARY_DARK,
-                    button.rect.inflate(8, 8),
-                    2,
-                    border_radius=12,
-                )
+        pygame.draw.rect(
+            self.screen,
+            PRIMARY_DARK,
+            self.buttons[self.selected].rect.inflate(8, 8),
+            2,
+            border_radius=12,
+        )
         hint = self.fonts.info.render(
             "방향키 / Tab · Enter 선택"
             + (" · Esc 종료" if sys.platform != "emscripten" else ""),
@@ -164,9 +163,10 @@ async def run_app(initial_key: str | None = None) -> None:
             except ValueError as invalid:
                 error = str(invalid)
                 continue
-            error = UNSOLVABLE_MESSAGE if result.outcome is Outcome.UNSOLVABLE else None
-            if error is not None:
+            if result.outcome is Outcome.UNSOLVABLE:
+                error = UNSOLVABLE_MESSAGE
                 continue
+            error = None
             if not await PlaybackScreen(definition, grid, result).run():
                 return
     finally:

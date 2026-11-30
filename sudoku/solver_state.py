@@ -49,26 +49,16 @@ class SolverState:
             for row in range(SIZE)
         ]
 
-    def _initial_candidates(self, cell: Cell) -> set[int]:
+    def _initial_candidates(self, cell: Cell) -> frozenset[int]:
         row, col = cell
-        value = self._values[row][col]
-        if value != 0:
-            return {value}
-
-        peer_values = {
-            self._values[peer_row][peer_col]
-            for peer_row, peer_col in PEERS[cell]
-            if self._values[peer_row][peer_col] != 0
-        }
-        return set(DIGITS - peer_values)
+        if value := self._values[row][col]:
+            return frozenset({value})
+        return DIGITS.difference(self._values[r][c] for r, c in PEERS[cell])
 
     def clone(self) -> SolverState:
         clone = object.__new__(type(self))
-        clone._values = [row[:] for row in self._values]
-        clone._candidates = [
-            [cell_candidates.copy() for cell_candidates in row]
-            for row in self._candidates
-        ]
+        clone._values = [row.copy() for row in self._values]
+        clone._candidates = [row.copy() for row in self._candidates]
         return clone
 
     def value_at(self, cell: Cell) -> int:
@@ -76,17 +66,14 @@ class SolverState:
         return self._values[row][col]
 
     def to_grid(self) -> Grid:
-        return tuple(tuple(row) for row in self._values)
+        return tuple(map(tuple, self._values))
 
     def candidates_at(self, cell: Cell) -> frozenset[int]:
         row, col = _validate_cell(cell)
-        return frozenset(self._candidates[row][col])
+        return self._candidates[row][col]
 
     def candidate_grid(self) -> CandidateGrid:
-        return tuple(
-            tuple(frozenset(cell_candidates) for cell_candidates in row)
-            for row in self._candidates
-        )
+        return tuple(map(tuple, self._candidates))
 
     def snapshot(self) -> tuple[Grid, CandidateGrid]:
         return self.to_grid(), self.candidate_grid()
@@ -97,16 +84,14 @@ class SolverState:
         row, col = _validate_cell(cell)
         value = _validate_digit(value)
 
-        if self._values[row][col] != 0:
-            return False
-        if value not in self._candidates[row][col]:
+        if self._values[row][col] or value not in self._candidates[row][col]:
             return False
 
         self._values[row][col] = value
-        self._candidates[row][col] = {value}
+        self._candidates[row][col] = frozenset({value})
         for peer_row, peer_col in PEERS[cell]:
             if self._values[peer_row][peer_col] == 0:
-                self._candidates[peer_row][peer_col].discard(value)
+                self._candidates[peer_row][peer_col] -= {value}
         return True
 
     def remove_candidates(self, cell: Cell, values: Iterable[int]) -> frozenset[int]:
@@ -118,8 +103,8 @@ class SolverState:
             return frozenset()
 
         removed = self._candidates[row][col] & values_to_remove
-        self._candidates[row][col].difference_update(values_to_remove)
-        return frozenset(removed)
+        self._candidates[row][col] -= removed
+        return removed
 
     def empty_cells(self) -> tuple[Cell, ...]:
         return tuple((row, col) for row, col in CELLS if self._values[row][col] == 0)
@@ -135,13 +120,9 @@ class SolverState:
                 )
 
         for unit_index, unit in enumerate(UNITS):
-            possible_values: set[int] = set()
-            for row, col in unit:
-                value = self._values[row][col]
-                if value:
-                    possible_values.add(value)
-                else:
-                    possible_values.update(self._candidates[row][col])
+            possible_values = frozenset().union(
+                *(self._candidates[r][c] for r, c in unit)
+            )
             missing_values = DIGITS - possible_values
             if missing_values:
                 return ContradictionWitness(

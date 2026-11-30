@@ -1,6 +1,7 @@
 """One playback traversal over native engine records for every puzzle."""
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from .engine import LogicRun, LogicStatus, SolveResult
@@ -48,20 +49,15 @@ def _deduction_frames[Snapshot, Deduction, Decision, Witness](
     assumption: Decision | None = None,
     *,
     refuted_assumption: Decision | None = None,
-) -> list[PlaybackFrame[Snapshot, Deduction, Decision, Witness]]:
-    return [
-        PlaybackFrame(
-            kind=FrameKind.REFUTATION
-            if index == 0 and refuted_assumption is not None
-            else FrameKind.DEDUCTION,
+) -> Iterator[PlaybackFrame[Snapshot, Deduction, Decision, Witness]]:
+    for index, step in enumerate(logic.steps):
+        refutation = index == 0 and refuted_assumption is not None
+        yield PlaybackFrame(
+            kind=FrameKind.REFUTATION if refutation else FrameKind.DEDUCTION,
             snapshot=step.after,
             deduction=step.deduction,
-            assumption=refuted_assumption
-            if index == 0 and refuted_assumption is not None
-            else assumption,
+            assumption=refuted_assumption if refutation else assumption,
         )
-        for index, step in enumerate(logic.steps)
-    ]
 
 
 def _logic_end[Snapshot, Deduction, Decision, Witness](
@@ -93,36 +89,31 @@ def build_frames[Snapshot, Deduction, Decision, Witness](
         )
         for index, probe in enumerate(round_.probes, 1):
             logic = probe.logic_result
-            frames.append(
-                PlaybackFrame(
-                    FrameKind.PROBE_START,
-                    logic.initial_state,
-                    assumption=probe.assumption,
-                    candidates=round_.candidates,
-                    probe_index=index,
-                )
+            start = PlaybackFrame(
+                FrameKind.PROBE_START,
+                logic.initial_state,
+                assumption=probe.assumption,
+                candidates=round_.candidates,
+                probe_index=index,
             )
+            frames.append(start)
             frames.extend(_deduction_frames(logic, probe.assumption))
             frames.append(
-                PlaybackFrame(
-                    FrameKind.PROBE_END,
-                    logic.final_state,
-                    assumption=probe.assumption,
+                replace(
+                    start,
+                    kind=FrameKind.PROBE_END,
+                    snapshot=logic.final_state,
                     status=logic.status,
                     contradiction=logic.contradiction,
-                    candidates=round_.candidates,
-                    probe_index=index,
                 )
             )
             if logic.status is not LogicStatus.SOLVED:
                 frames.append(
-                    PlaybackFrame(
-                        FrameKind.RESTORE,
-                        round_.before,
-                        assumption=probe.assumption,
+                    replace(
+                        start,
+                        kind=FrameKind.RESTORE,
+                        snapshot=round_.before,
                         status=logic.status,
-                        candidates=round_.candidates,
-                        probe_index=index,
                     )
                 )
         if round_.elimination is not None:

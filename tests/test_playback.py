@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pygame
 import pytest
@@ -175,6 +176,29 @@ def test_all_builtin_frames_render_effects_within_the_details_area(app):
             assert view.details_scroll == view.details_max_scroll
             assert view.details_rect.bottom < view.previous_button.rect.top
     pygame.display.quit()
+
+
+def test_idle_frames_redraw_only_after_navigation(playback, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(
+        "puzzle_common.playback.next_frame", AsyncMock(return_value=0.01)
+    )
+    events = iter(
+        (
+            [],
+            [],
+            [key(pygame.KEYDOWN, pygame.K_RIGHT)],
+            [],
+            [key(pygame.KEYDOWN, pygame.K_ESCAPE)],
+        )
+    )
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    monkeypatch.setattr(
+        playback, "draw", lambda: drawn.append(playback.current_step_index)
+    )
+
+    assert asyncio.run(playback.run())
+    assert drawn == [0, 1]
 
 
 def test_hold_ignores_os_repeat_then_uses_elapsed_time(playback):

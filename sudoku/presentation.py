@@ -30,26 +30,18 @@ from .solve_types import (
     Technique,
     TechniqueResult,
 )
-from .topology import COLS, ROWS, SIZE, UNITS
+from .topology import BOX_SIZE, ROWS, SIZE, UNITS
 
 REGIONS = tuple(
-    tuple((row // 3) * 3 + column // 3 for column in range(SIZE)) for row in range(SIZE)
+    tuple((row // BOX_SIZE) * BOX_SIZE + column // BOX_SIZE for column in range(SIZE))
+    for row in range(SIZE)
 )
 _TECHNIQUE_LABELS = {
-    Technique.FULL_HOUSE: "Full House",
-    Technique.NAKED_SINGLE: "Naked Single",
-    Technique.HIDDEN_SINGLE: "Hidden Single",
-    Technique.LOCKED_PAIR: "Locked Pair",
-    Technique.NAKED_PAIR: "Naked Pair",
+    **{technique: technique.value.replace("_", " ").title() for technique in Technique},
     Technique.LOCKED_CANDIDATES_POINTING: "Locked Candidates — Pointing",
     Technique.LOCKED_CANDIDATES_CLAIMING: "Locked Candidates — Claiming",
-    Technique.LOCKED_TRIPLE: "Locked Triple",
-    Technique.NAKED_TRIPLE: "Naked Triple",
-    Technique.HIDDEN_PAIR: "Hidden Pair",
-    Technique.HIDDEN_TRIPLE: "Hidden Triple",
     Technique.REFUTATION: "귀류법",
 }
-
 
 PROBE_DESCRIPTION = (
     "2후보 셀의 가정을 H1 점수 순으로 살펴봅니다. "
@@ -71,10 +63,10 @@ def _contradiction_message(witness: ContradictionWitness) -> str:
         index = witness.unit_index
         unit_name = (
             f"{index + 1}행"
-            if index < len(ROWS)
-            else f"{index - len(ROWS) + 1}열"
-            if index < len(ROWS) + len(COLS)
-            else f"{index - len(ROWS) - len(COLS) + 1}번 박스"
+            if index < SIZE
+            else f"{index - SIZE + 1}열"
+            if index < 2 * SIZE
+            else f"{index - 2 * SIZE + 1}번 박스"
         )
         return (
             f"모순을 발견했습니다. {unit_name}에 숫자 {min(witness.digits)}가 "
@@ -92,7 +84,7 @@ def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
             "Last Digit"
             if deduction.technique is Technique.FULL_HOUSE
             and len(deduction.assignments) == 1
-            and all(value != 0 for row in frame.snapshot[0] for value in row)
+            and all(0 not in row for row in frame.snapshot[0])
             else _TECHNIQUE_LABELS[deduction.technique]
         )
     return FrameData(
@@ -166,21 +158,20 @@ def validate_frame(grid: Grid, frame: PlaybackFrame) -> None:
 def editor_view(grid: Grid) -> BoardView:
     grid = validate_grid(grid)
     conflicts = find_conflicting_cells(grid)
-    rows = []
-    for row, values in enumerate(grid):
-        cells = []
-        for column, value in enumerate(values):
-            conflict = (row, column) in conflicts
-            cells.append(
-                CellView(
-                    marks=(CellMark(text=str(value), color=RED if conflict else BLACK),)
-                    if value
-                    else (),
-                    highlights=((*RED, 45),) if conflict else (),
-                )
-            )
-        rows.append(tuple(cells))
-    return BoardView(grid, tuple(rows), REGIONS)
+
+    def cell_view(row: int, column: int) -> CellView:
+        value = grid[row][column]
+        if not value:
+            return CellView()
+        conflict = (row, column) in conflicts
+        return CellView(
+            marks=(CellMark(text=str(value), color=RED if conflict else BLACK),),
+            highlights=((*RED, 45),) if conflict else (),
+        )
+
+    return BoardView(
+        grid, tuple(tuple(cell_view(r, c) for r, c in row) for row in ROWS), REGIONS
+    )
 
 
 def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
@@ -198,51 +189,47 @@ def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
         (placed, (*ACCENT, 70)),
         (set(data.contradiction_cells), (*RED, 80)),
     )
-    rows = []
-    for row, values in enumerate(data.values):
-        cells = []
-        for column, value in enumerate(values):
-            cell = (row, column)
-            highlights = [color for group, color in groups if cell in group]
+
+    def cell_view(row: int, column: int) -> CellView:
+        value = data.values[row][column]
+        cell = (row, column)
+        highlights = [color for group, color in groups if cell in group]
+        if cell == active:
+            highlights.append((*ORANGE, 80))
+        elif (
+            frame.kind is FrameKind.REFUTATION
+            and frame.assumption is not None
+            and cell == frame.assumption.cell
+        ):
+            highlights.append((*RED, 80))
+        if value:
+            color = PRIMARY_DARK
             if cell == active:
-                highlights.append((*ORANGE, 80))
-            elif (
-                frame.kind is FrameKind.REFUTATION
-                and frame.assumption is not None
-                and cell == frame.assumption.cell
-            ):
-                highlights.append((*RED, 80))
-            if value:
-                color = (
-                    ORANGE
-                    if cell == active
-                    else BLACK
-                    if grid[row][column]
-                    else ACCENT
-                    if cell in placed
-                    else PRIMARY_DARK
+                color = ORANGE
+            elif grid[row][column]:
+                color = BLACK
+            elif cell in placed:
+                color = ACCENT
+            marks = (CellMark(text=str(value), color=color),)
+        else:
+            eliminated = set(removed.get(cell, ()))
+            marks = tuple(
+                CellMark(
+                    text=str(candidate),
+                    slot=candidate - 1,
+                    color=RED if candidate in eliminated else CANDIDATE_GRAY,
+                    struck=candidate in eliminated,
                 )
-                marks = (CellMark(text=str(value), color=color),)
-            else:
-                eliminated = set(removed.get(cell, ()))
-                marks = tuple(
-                    CellMark(
-                        text=str(candidate),
-                        slot=candidate - 1,
-                        color=RED if candidate in eliminated else CANDIDATE_GRAY,
-                        struck=candidate in eliminated,
-                    )
-                    for candidate in sorted(data.candidates[row][column] | eliminated)
-                )
-            cells.append(
-                CellView(
-                    marks=marks,
-                    highlights=tuple(highlights),
-                    outline=ORANGE if cell == active else None,
-                )
+                for candidate in sorted(data.candidates[row][column] | eliminated)
             )
-        rows.append(tuple(cells))
-    return BoardView(data.source, tuple(rows), REGIONS)
+        return CellView(
+            marks=marks,
+            highlights=tuple(highlights),
+            outline=ORANGE if cell == active else None,
+        )
+
+    cells = tuple(tuple(cell_view(r, c) for r, c in row) for row in ROWS)
+    return BoardView(frame.snapshot, cells, REGIONS)
 
 
 def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackDetails:

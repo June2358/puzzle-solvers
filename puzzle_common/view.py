@@ -64,9 +64,10 @@ class BoardView:
         size = len(self.cells)
         if (
             not 1 <= size <= 26
-            or any(len(row) != size for row in self.cells)
             or len(self.regions) != size
-            or any(len(row) != size for row in self.regions)
+            or any(
+                len(row) != size for grid in (self.cells, self.regions) for row in grid
+            )
         ):
             raise ValueError("보드와 영역은 같은 크기의 1~26 정사각형이어야 합니다.")
         if any(not isinstance(cell, CellView) for row in self.cells for cell in row):

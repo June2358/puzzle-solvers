@@ -61,18 +61,17 @@ def get_board_layout(
     if not 1 <= size <= BOARD_AREA:
         raise ValueError("격자 크기는 보드 영역 안에 들어가는 양수여야 합니다.")
     viewport = viewport if viewport is not None else browser_viewport()
-    if viewport is not None and viewport[0] < 1010:
-        width = max(360, viewport[0])
-        area = min(BOARD_AREA, width - 64)
-        cell_size = max(1, area // size)
-        board_rect = pygame.Rect(0, 0, cell_size * size, cell_size * size)
+    desktop_width = 2 * MARGIN + BOARD_AREA + PANEL_GAP + PANEL_WIDTH
+    width = max(360, viewport[0]) if viewport is not None else desktop_width
+    area = min(BOARD_AREA, width - 64)
+    cell_size = max(1, area // size)
+    board_rect = pygame.Rect((0, 0), (cell_size * size,) * 2)
+    if width < desktop_width:
         board_rect.midtop = (width // 2, GRID_START_Y)
         panel_rect = pygame.Rect(12, board_rect.bottom + 28, width - 24, panel_height)
         return BoardLayout(
             cell_size, board_rect, panel_rect, (width, panel_rect.bottom + 20)
         )
-    cell_size = BOARD_AREA // size
-    board_rect = pygame.Rect(0, 0, cell_size * size, cell_size * size)
     board_rect.center = (MARGIN + BOARD_AREA // 2, GRID_START_Y + BOARD_AREA // 2)
     panel_x = MARGIN + BOARD_AREA + PANEL_GAP
     return BoardLayout(
@@ -81,5 +80,5 @@ def get_board_layout(
         pygame.Rect(
             panel_x, GRID_START_Y, PANEL_WIDTH, WINDOW_HEIGHT - 2 * GRID_START_Y
         ),
-        (panel_x + PANEL_WIDTH + MARGIN, WINDOW_HEIGHT),
+        (desktop_width, WINDOW_HEIGHT),
     )

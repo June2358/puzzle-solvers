@@ -12,11 +12,5 @@ def solve(puzzle: Puzzle) -> SolveResult:
     if not isinstance(puzzle, Puzzle):
         raise TypeError("Sudoku 솔버는 Puzzle을 받아야 합니다.")
     run = Engine(SudokuDomain()).solve(SolverState(puzzle), solution_limit=2)
-    outcome = (
-        Outcome.MULTIPLE
-        if len(run.solutions) >= 2
-        else Outcome.UNIQUE
-        if run.solutions
-        else Outcome.UNSOLVABLE
-    )
-    return SolveResult(outcome, run)
+    outcomes = (Outcome.UNSOLVABLE, Outcome.UNIQUE, Outcome.MULTIPLE)
+    return SolveResult(outcomes[len(run.solutions)], run)

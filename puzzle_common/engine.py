@@ -158,15 +158,14 @@ class Engine[State: EngineState, Snapshot, Deduction, Decision, Witness]:
         """Explain one-ply reasoning, then collect distinct solutions up to a cap."""
         if solution_limit <= 0:
             raise ValueError("solution_limit must be positive.")
-        initial = current = self.propagate(state)
+        initial = root = self.propagate(state)
+        solutions: list[Snapshot] = []
         rounds: list[ProbeRound[Snapshot, Deduction, Decision, Witness]] = []
-        used_backtrack_search = False
-        while current.status is LogicStatus.STALLED:
-            before = state.snapshot()
+        while root.status is LogicStatus.STALLED:
+            before = root.final_state
             candidates = self.domain.probe_candidates(before)
             probes: list[ProbeRun[Snapshot, Deduction, Decision, Witness]] = []
             elimination = None
-            decisive = None
             for decision in candidates:
                 branch = state.clone()
                 self.domain.assume(branch, decision)
@@ -175,49 +174,46 @@ class Engine[State: EngineState, Snapshot, Deduction, Decision, Witness]:
                 if result.status is LogicStatus.STALLED:
                     self.domain.probe_stalled(decision)
                     continue
-                decisive = result
-                if result.status is LogicStatus.CONTRADICTION:
-                    if result.contradiction is None:
-                        raise RuntimeError("A contradictory probe needs a witness.")
-                    deduction = self.domain.refutation(decision, result.contradiction)
-                    after = self._apply(state, deduction, before)
-                    resumed = self.propagate(state)
-                    elimination = decisive = replace(
-                        resumed,
-                        initial_state=before,
-                        steps=(LogicStep(before, after, deduction), *resumed.steps),
-                    )
+                if result.status is LogicStatus.SOLVED:
+                    solutions.append(result.final_state)
+                    break
+                if result.contradiction is None:
+                    raise RuntimeError("A contradictory probe needs a witness.")
+                deduction = self.domain.refutation(decision, result.contradiction)
+                after = self._apply(state, deduction, before)
+                resumed = self.propagate(state)
+                root = elimination = replace(
+                    resumed,
+                    initial_state=before,
+                    steps=(LogicStep(before, after, deduction), *resumed.steps),
+                )
                 break
             rounds.append(ProbeRound(before, candidates, tuple(probes), elimination))
-            if decisive is None:
-                used_backtrack_search = True
+            if elimination is None:
                 break
-            current = decisive
 
-        solutions = (
-            [current.final_state] if current.status is LogicStatus.SOLVED else []
-        )
-        if current.status is not LogicStatus.CONTRADICTION:
-            self._collect_solutions(state.clone(), solutions, solution_limit)
+        if root.status is LogicStatus.SOLVED:
+            solutions.append(root.final_state)
+        used_backtrack_search = root.status is LogicStatus.STALLED and not solutions
+        if root.status is LogicStatus.STALLED and len(solutions) < solution_limit:
+            self._collect_solutions(state, root.final_state, solutions, solution_limit)
         return SolveRun(initial, tuple(rounds), tuple(solutions), used_backtrack_search)
 
     def _collect_solutions(
-        self, state: State, solutions: list[Snapshot], limit: int
+        self, state: State, snapshot: Snapshot, solutions: list[Snapshot], limit: int
     ) -> None:
-        """Search silently; visible probe ordering and history stay untouched."""
-        if len(solutions) >= limit:
-            return
-        result = self.propagate(state, record=False)
-        if result.status is LogicStatus.CONTRADICTION:
-            return
-        if result.status is LogicStatus.SOLVED:
-            key = self.domain.solution_key(result.final_state)
-            if all(self.domain.solution_key(existing) != key for existing in solutions):
-                solutions.append(result.final_state)
-            return
-        for decision in self.domain.search_candidates(result.final_state):
-            if len(solutions) >= limit:
-                return
+        """Branch from a known logical fixed point without recording search steps."""
+        for decision in self.domain.search_candidates(snapshot):
             branch = state.clone()
             self.domain.assume(branch, decision)
-            self._collect_solutions(branch, solutions, limit)
+            result = self.propagate(branch, record=False)
+            if result.status is LogicStatus.STALLED:
+                self._collect_solutions(branch, result.final_state, solutions, limit)
+            elif result.status is LogicStatus.SOLVED:
+                key = self.domain.solution_key(result.final_state)
+                if all(
+                    self.domain.solution_key(existing) != key for existing in solutions
+                ):
+                    solutions.append(result.final_state)
+            if len(solutions) >= limit:
+                return

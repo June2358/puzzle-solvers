@@ -63,7 +63,7 @@ def parse_puzzle_json(text: str) -> Puzzle:
         raise PuzzleParseError("JSON의 'regions' 각 행은 배열이어야 합니다.")
 
     try:
-        return Puzzle.from_region_grid(regions)
+        return Puzzle(regions)
     except InvalidRegionMapError as error:
         # JSON syntax/schema/model failures share one public parse-error type,
         # while preserving the precise validation message (including RnCn).
@@ -71,7 +71,7 @@ def parse_puzzle_json(text: str) -> Puzzle:
 
 
 def _validate_preset(grid: object) -> Grid:
-    return Puzzle.from_region_grid(grid).region_grid
+    return Puzzle(grid).region_grid
 
 
 def load_puzzle_catalog():
@@ -94,7 +94,7 @@ def load_preset(name: str) -> Puzzle:
         raise ValueError(
             f"알 수 없는 프리셋 {name!r}입니다. 사용 가능: {choices}"
         ) from error
-    return Puzzle.from_region_grid(grid)
+    return Puzzle(grid)
 
 
 def parse(text: str) -> Grid:
@@ -105,6 +105,7 @@ def solve(grid: Grid):
     return solve_native(create_puzzle(grid))
 
 
+_catalog = load_puzzle_catalog()
 DEFINITION = PuzzleDefinition(
     key="meow",
     title="MEOW · Queens",
@@ -113,9 +114,7 @@ DEFINITION = PuzzleDefinition(
     default_size=8,
     size_range=(1, 26),
     prompt=VISION_REGION_PROMPT,
-    presets=MappingProxyType(
-        {name: load_puzzle_catalog()[name] for name in PRESET_NAMES}
-    ),
+    presets=MappingProxyType({name: _catalog[name] for name in PRESET_NAMES}),
     normalize=normalize_draft,
     parse=parse,
     solve=solve,

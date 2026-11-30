@@ -1,16 +1,8 @@
-"""Small pygame components shared by the input and playback screens."""
-
 from __future__ import annotations
 
 import pygame
 
 from .ui_style import BLACK, BORDER, LIGHT_GRAY, WHITE, Color
-
-_BUTTON_BORDER_RADIUS = 10
-_BUTTON_SHADOW_OFFSET = 2
-_BUTTON_SHADOW_ALPHA = 24
-_BUTTON_HOVER_BRIGHTNESS = 12
-_BUTTON_BORDER_DARKEN = 22
 
 
 def draw_panel(screen: pygame.Surface, rect: pygame.Rect) -> None:
@@ -19,9 +11,16 @@ def draw_panel(screen: pygame.Surface, rect: pygame.Rect) -> None:
     pygame.draw.rect(screen, BORDER, rect, width=1, border_radius=14)
 
 
-class Button:
-    """A rounded button with deterministic hover and hit-test behavior."""
+def _shade(color: Color, amount: int) -> Color:
+    r, g, b = color
+    return (
+        max(0, min(255, r + amount)),
+        max(0, min(255, g + amount)),
+        max(0, min(255, b + amount)),
+    )
 
+
+class Button:
     def __init__(
         self,
         rect: pygame.Rect,
@@ -36,50 +35,27 @@ class Button:
         self.rect = pygame.Rect(rect)
         self.text = text
         self.base_color = color
-        self.hover_color = hover_color
-        self.border_color = border_color
         self.font = font
         self.text_color = text_color
-        self._shadow_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        self.hover_color = hover_color
+        self.border_color = border_color
+        self._shadow = pygame.Surface(self.rect.size, pygame.SRCALPHA)
         pygame.draw.rect(
-            self._shadow_surface,
-            (*BLACK, _BUTTON_SHADOW_ALPHA),
-            self._shadow_surface.get_rect(),
-            border_radius=_BUTTON_BORDER_RADIUS,
+            self._shadow, (*BLACK, 24), self._shadow.get_rect(), border_radius=10
         )
 
     def is_clicked(self, mouse_pos: tuple[int, int]) -> bool:
         return self.rect.collidepoint(mouse_pos)
 
     def draw(self, screen: pygame.Surface) -> None:
-        color = self._get_color()
-        border_color = self.border_color or self._darken(color)
+        fill = self.base_color
+        if self.is_clicked(pygame.mouse.get_pos()):
+            fill = self.hover_color or _shade(fill, 12)
 
-        shadow_rect = self.rect.move(_BUTTON_SHADOW_OFFSET, _BUTTON_SHADOW_OFFSET)
-        screen.blit(self._shadow_surface, shadow_rect.topleft)
+        outline = self.border_color or _shade(self.base_color, -22)
+        screen.blit(self._shadow, self.rect.move(2, 2))
+        pygame.draw.rect(screen, fill, self.rect, border_radius=10)
+        pygame.draw.rect(screen, outline, self.rect, width=1, border_radius=10)
 
-        pygame.draw.rect(screen, color, self.rect, border_radius=_BUTTON_BORDER_RADIUS)
-        pygame.draw.rect(
-            screen,
-            border_color,
-            self.rect,
-            width=1,
-            border_radius=_BUTTON_BORDER_RADIUS,
-        )
-
-        text_surface = self.font.render(self.text, True, self.text_color)
-        text_rect = text_surface.get_rect(center=self.rect.center)
-        screen.blit(text_surface, text_rect)
-
-    def _get_color(self) -> Color:
-        if self.rect.collidepoint(pygame.mouse.get_pos()):
-            if self.hover_color is not None:
-                return self.hover_color
-            return tuple(
-                min(255, c + _BUTTON_HOVER_BRIGHTNESS) for c in self.base_color
-            )
-        return self.base_color
-
-    @staticmethod
-    def _darken(color: Color) -> Color:
-        return tuple(max(0, channel - _BUTTON_BORDER_DARKEN) for channel in color)
+        label = self.font.render(self.text, True, self.text_color)
+        screen.blit(label, label.get_rect(center=self.rect.center))

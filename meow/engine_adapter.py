@@ -24,50 +24,13 @@ class _ProbeCandidateScore:
     def forced_cat_count(self) -> int:
         return len(self.forced_cats)
 
-    @property
-    def rank_key(self) -> tuple[int, int, int, int]:
-        return (
-            -self.forced_cat_count,
-            -self.new_pair_units,
-            self.cell[0],
-            self.cell[1],
-        )
-
-
-def _select_mrv_candidates(snapshot: LogicSnapshot) -> tuple[Cell, ...]:
-    """행·열·영역 전체에서 후보가 가장 적은 미완성 단위를 고른다."""
-
-    candidates = min(
-        (
-            tuple(sorted(snapshot.candidates_for(unit)))
-            for unit in snapshot.puzzle.units
-            if not snapshot.cats_in(unit)
-        ),
-        key=len,
-        default=None,
-    )
-    if candidates is None:
-        raise RuntimeError("미완성 상태에 MRV로 선택할 단위가 없습니다.")
-    if not candidates:
-        raise RuntimeError("모순 상태가 결정적 추론을 통과했습니다.")
-    return candidates
-
 
 def _rank_probe_candidates(
     snapshot: LogicSnapshot,
 ) -> tuple[_ProbeCandidateScore, ...]:
-    """직접 제거로 새 CAT을 만드는 후보만 강한 압력 순으로 정렬한다.
-
-    후보를 CAT으로 놓았을 때 생기는 충돌 제거만 가상으로 반영한다. 그
-    결과 다른 미완성 단위의 후보가 하나가 되면 새로 강제되는 CAT으로,
-    후보가 셋 이상에서 둘이 되면 새 2후보 단위로 센다. 같은 칸이 여러
-    단위에서 동시에 강제되어도 CAT은 한 번만 센다.
-    """
-
+    """가정이 바로 강제하는 고양이 수, 새 2후보 단위 수, 좌표 순으로 정렬한다."""
     active_domains = tuple(
-        frozenset(snapshot.candidates_for(unit))
-        for unit in snapshot.puzzle.units
-        if not snapshot.cats_in(unit)
+        frozenset(cells) for _, _, cells in snapshot.open_units(snapshot.puzzle.units)
     )
     scores: list[_ProbeCandidateScore] = []
     for candidate in snapshot.possible_cells:
@@ -98,7 +61,16 @@ def _rank_probe_candidates(
                 )
             )
 
-    return tuple(sorted(scores, key=lambda score: score.rank_key))
+    return tuple(
+        sorted(
+            scores,
+            key=lambda score: (
+                -score.forced_cat_count,
+                -score.new_pair_units,
+                score.cell,
+            ),
+        )
+    )
 
 
 class MeowDomain:
@@ -137,7 +109,16 @@ class MeowDomain:
         )
 
     def search_candidates(self, snapshot: LogicSnapshot) -> tuple[Cell, ...]:
-        return _select_mrv_candidates(snapshot)
+        candidates = min(
+            (cells for _, _, cells in snapshot.open_units(snapshot.puzzle.units)),
+            key=len,
+            default=None,
+        )
+        if candidates is None:
+            raise RuntimeError("미완성 상태에 MRV로 선택할 단위가 없습니다.")
+        if not candidates:
+            raise RuntimeError("모순 상태가 결정적 추론을 통과했습니다.")
+        return candidates
 
     def solution_key(self, snapshot: LogicSnapshot) -> tuple[Cell, ...]:
         return tuple(sorted(snapshot.cats))
