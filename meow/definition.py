@@ -3,16 +3,13 @@
 from types import MappingProxyType
 
 from puzzle_common.catalog import PuzzleDataError, load_catalog
-from puzzle_common.engine import LogicStatus
 from puzzle_common.json_input import decode_json
-from puzzle_common.presentation import FrameKind, PlaybackFrame
 from puzzle_common.puzzle import PuzzleDefinition
-from puzzle_common.view import FrameData, Grid
+from puzzle_common.view import Grid
 
+from . import presentation
 from .model import InvalidRegionMapError, Puzzle, create_puzzle, normalize_draft
-from .solve_types import SOLVER_ALGORITHM_LABELS, TECHNIQUE_LABELS, Deduction, UnitKind
 from .solver import solve as solve_native
-from .state import CellState, LogicSnapshot
 
 PRESET_NAMES = ("쉬움", "보통", "어려움", "전문가", "마스터", "극한")
 
@@ -108,74 +105,6 @@ def solve(grid: Grid):
     return solve_native(create_puzzle(grid))
 
 
-def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
-    snapshot = frame.snapshot
-    puzzle = snapshot.puzzle
-    deduction = frame.deduction
-    if deduction is not None:
-        region_indices = tuple(
-            dict.fromkeys(
-                ref.index
-                for ref in deduction.evidence_units
-                if ref.kind is UnitKind.REGION
-            )
-        )
-    elif frame.kind in (FrameKind.LOGIC_END, FrameKind.PROBE_END) and (
-        frame.status is LogicStatus.CONTRADICTION
-    ):
-        region_indices = tuple(
-            index
-            for index, region in enumerate(puzzle.regions)
-            if not snapshot.cats_in(region) and not snapshot.candidates_for(region)
-        )
-    else:
-        region_indices = ()
-    return FrameData(
-        source=snapshot,
-        values=tuple(
-            tuple(int(status is CellState.CAT) for status in row)
-            for row in snapshot.status_grid
-        ),
-        excluded=frozenset(cell for cell in puzzle.cells if snapshot.is_excluded(cell)),
-        placements=tuple((cell, None) for cell in deduction.placements)
-        if deduction
-        else (),
-        eliminations=tuple((cell, ()) for cell in deduction.exclusions)
-        if deduction
-        else (),
-        evidence=deduction.evidence_cells if deduction else (),
-        decision=(frame.assumption, None) if frame.assumption is not None else None,
-        technique=SOLVER_ALGORITHM_LABELS[deduction.algorithm] if deduction else "",
-        reason=(
-            deduction.explanation
-            or f"{TECHNIQUE_LABELS[deduction.technique]}을 적용했습니다."
-        )
-        if deduction
-        else "",
-        contradiction=frame.contradiction or "",
-        region_labels=tuple(puzzle.region_labels[index] for index in region_indices),
-    )
-
-
-def validate_frame(grid: Grid, frame: PlaybackFrame) -> None:
-    if not isinstance(frame.snapshot, LogicSnapshot):
-        raise TypeError("MEOW 정의는 MEOW 상태를 받아야 합니다.")
-    if frame.snapshot.puzzle.region_grid != grid:
-        raise ValueError("풀이 결과가 전달된 문제에서 생성되지 않았습니다.")
-    if (
-        frame.deduction is not None
-        and not isinstance(frame.deduction, Deduction)
-        or frame.contradiction is not None
-        and not isinstance(frame.contradiction, str)
-    ):
-        raise TypeError("MEOW 추론과 모순 설명이 필요합니다.")
-    for decision in (
-        *frame.candidates,
-        *((frame.assumption,) if frame.assumption is not None else ()),
-    ):
-        frame.snapshot.puzzle.validate_cell(decision)
-
-
 DEFINITION = PuzzleDefinition(
     key="meow",
     title="MEOW · Queens",
@@ -190,13 +119,9 @@ DEFINITION = PuzzleDefinition(
     normalize=normalize_draft,
     parse=parse,
     solve=solve,
-    frame_data=frame_data,
-    validate_frame=validate_frame,
-    regions=None,
-    value_mark="cat",
-    value_label="고양이",
-    probe_description=(
-        "가정 직후 다른 미완성 단위에서 새 고양이가 즉시 확정되는 후보를 "
-        "새 고양이 수, 새 2후보 단위 수, 좌표 순으로 선택합니다."
-    ),
+    frame_data=presentation.frame_data,
+    validate_frame=presentation.validate_frame,
+    editor_view=presentation.editor_view,
+    frame_view=presentation.frame_view,
+    describe=presentation.describe,
 )

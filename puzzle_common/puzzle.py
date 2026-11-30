@@ -2,12 +2,10 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
 
-from .board import editor_view, frame_view
 from .engine import SolveResult
-from .presentation import FrameKind, PlaybackFrame, describe_frame
-from .view import BoardView, Cell, FrameData, Grid, PlaybackDetails
+from .presentation import FrameKind, PlaybackFrame
+from .view import BoardView, FrameData, Grid, PlaybackDetails
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,11 +23,9 @@ class PuzzleDefinition:
     solve: Callable[[Grid], SolveResult]
     frame_data: Callable[[Grid, PlaybackFrame], FrameData]
     validate_frame: Callable[[Grid, PlaybackFrame], None]
-    regions: Grid | None = None
-    value_mark: Literal["text", "cat"] = "text"
-    value_label: str = ""
-    conflicts: Callable[[Grid], frozenset[Cell]] | None = None
-    probe_description: str = ""
+    editor_view: Callable[[Grid], BoardView]
+    frame_view: Callable[[Grid, PlaybackFrame], BoardView]
+    describe: Callable[[Grid, PlaybackFrame, SolveResult], PlaybackDetails]
 
     def validate_frames(self, grid: Grid, frames: tuple[PlaybackFrame, ...]) -> None:
         grid = self.normalize(grid)
@@ -39,14 +35,3 @@ class PuzzleDefinition:
             self.validate_frame(grid, frame)
         if frames[0].kind is not FrameKind.START:
             raise ValueError("풀이 기록은 초기 상태에서 시작해야 합니다.")
-
-    def editor_view(self, grid: Grid) -> BoardView:
-        return editor_view(self, self.normalize(grid))
-
-    def frame_view(self, grid: Grid, frame: PlaybackFrame) -> BoardView:
-        return frame_view(self, grid, frame, self.frame_data(grid, frame))
-
-    def describe(
-        self, grid: Grid, frame: PlaybackFrame, result: SolveResult
-    ) -> PlaybackDetails:
-        return describe_frame(self, grid, frame, result, self.frame_data(grid, frame))

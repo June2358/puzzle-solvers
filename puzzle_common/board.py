@@ -7,148 +7,16 @@ import pygame
 
 from .layout import BoardLayout
 from .ui_style import (
-    ACCENT,
     ACCENT_YELLOW,
     ACCENT_YELLOW_LIGHT,
-    BLACK,
-    CANDIDATE_GRAY,
-    GRAY,
     GRID_LINE,
     GRID_REGION_LINE,
-    ORANGE,
-    PRIMARY_DARK,
-    PRIMARY_LIGHT,
-    RED,
     WHITE,
     Color,
     Fonts,
     draw_grid_lines,
 )
-from .view import BoardView, Cell, CellMark, CellView, FrameData, Grid
-
-
-def _palette(definition, grid: Grid) -> dict[str, Color]:
-    return (
-        region_palette(
-            tuple(
-                dict.fromkeys(
-                    value for row in grid for value in row if value is not None
-                )
-            )
-        )
-        if definition.regions is None
-        else {}
-    )
-
-
-def editor_view(definition, grid: Grid) -> BoardView:
-    colors = _palette(definition, grid)
-    conflicts = definition.conflicts(grid) if definition.conflicts else frozenset()
-    return BoardView(
-        grid,
-        tuple(
-            tuple(
-                CellView(
-                    background=colors.get(value, WHITE),
-                    marks=(
-                        CellMark(
-                            text=str(value),
-                            color=RED if (row, column) in conflicts else BLACK,
-                        ),
-                    )
-                    if value != definition.empty
-                    else (),
-                    highlights=((*RED, 45),) if (row, column) in conflicts else (),
-                )
-                for column, value in enumerate(values)
-            )
-            for row, values in enumerate(grid)
-        ),
-        grid if definition.regions is None else definition.regions,
-    )
-
-
-def frame_view(definition, grid: Grid, frame, data: FrameData) -> BoardView:
-    colors = _palette(definition, grid)
-    placed = {cell for cell, _ in data.placements}
-    removed = dict(data.eliminations)
-    active = (
-        data.decision[0]
-        if data.decision and frame.active_assumption is not None
-        else None
-    )
-    groups = (
-        (set(data.context), (*PRIMARY_LIGHT, 42)),
-        (set(data.contradiction_context), (*RED, 35)),
-        (set(data.evidence), (*ACCENT_YELLOW, 70)),
-        (removed, (*RED, 65)),
-        (placed, (*ACCENT, 70)),
-        (set(data.contradiction_cells), (*RED, 80)),
-    )
-    rows = []
-    for row, values in enumerate(data.values):
-        cells = []
-        for column, value in enumerate(values):
-            cell = (row, column)
-            highlights = (
-                [color for group, color in groups if cell in group]
-                if definition.regions is not None
-                else []
-            )
-            if (
-                definition.regions is not None
-                and data.decision
-                and cell == data.decision[0]
-                and (active is not None or frame.kind == "refutation")
-            ):
-                highlights.append(
-                    (*(RED if frame.kind == "refutation" else ORANGE), 80)
-                )
-            if value:
-                color = (
-                    ORANGE
-                    if cell == active
-                    else BLACK
-                    if definition.regions is not None
-                    and grid[row][column] != definition.empty
-                    else ACCENT
-                    if cell in placed
-                    else PRIMARY_DARK
-                )
-                marks = (
-                    CellMark(kind=definition.value_mark, text=str(value), color=color),
-                )
-            elif cell in data.excluded:
-                marks = (
-                    CellMark(kind="cross", color=RED if cell in removed else GRAY),
-                )
-            elif data.candidates:
-                eliminated = set(removed.get(cell, ()))
-                marks = tuple(
-                    CellMark(
-                        text=str(candidate),
-                        slot=candidate - 1,
-                        color=RED if candidate in eliminated else CANDIDATE_GRAY,
-                        struck=candidate in eliminated,
-                    )
-                    for candidate in sorted(data.candidates[row][column] | eliminated)
-                )
-            else:
-                marks = ()
-            cells.append(
-                CellView(
-                    background=colors.get(grid[row][column], WHITE),
-                    marks=marks,
-                    highlights=tuple(highlights),
-                    outline=ORANGE if cell == active else None,
-                )
-            )
-        rows.append(tuple(cells))
-    return BoardView(
-        data.source,
-        tuple(rows),
-        grid if definition.regions is None else definition.regions,
-    )
+from .view import BoardView, Cell
 
 
 @cache

@@ -3,10 +3,9 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .coordinates import cell_name
 from .engine import LogicRun, LogicStatus, SolveResult
-from .ui_style import ACCENT, ORANGE
-from .view import FrameData, Grid, PlaybackDetails
+from .ui_style import ACCENT, ORANGE, Color
+from .view import EffectGroups, FrameData, PlaybackDetails
 
 
 class FrameKind(StrEnum):
@@ -153,15 +152,16 @@ def build_frames[Snapshot, Deduction, Decision, Witness](
 
 
 def describe_frame(
-    definition, grid: Grid, frame: PlaybackFrame, result: SolveResult, data: FrameData
+    frame: PlaybackFrame,
+    result: SolveResult,
+    data: FrameData,
+    *,
+    decision: str,
+    probe_description: str,
+    effects: EffectGroups,
+    region_colors: tuple[Color, ...] = (),
 ) -> PlaybackDetails:
-    """Present native algorithm facts through one set of playback messages."""
-    decision = ""
-    if data.decision is not None:
-        cell, value = data.decision
-        decision = (
-            f"{cell_name(cell)} = {definition.value_label if value is None else value}"
-        )
+    """Add the shared playback narrative to a puzzle's explanation."""
     if frame.deduction is not None:
         title = "귀류 결론" if frame.kind is FrameKind.REFUTATION else "논리 기법"
         reason = data.reason or data.technique
@@ -170,7 +170,7 @@ def describe_frame(
     elif frame.kind is FrameKind.PROBING_SELECT:
         title = "가정 후보 선택"
         reason = (
-            f"{definition.probe_description} 대상 {len(frame.candidates)}개를 순서대로 살펴봅니다."
+            f"{probe_description} 대상 {len(frame.candidates)}개를 순서대로 살펴봅니다."
             if frame.candidates
             else "실행할 가정 후보가 없어 탐색으로 넘어갑니다."
         )
@@ -205,50 +205,18 @@ def describe_frame(
             if result.outcome.value == "multiple"
             else "유일한 해를 확인했습니다."
         )
-    effects = []
-    if data.placements:
-        items = tuple(
-            dict.fromkeys(
-                f"{cell_name(cell)} = {definition.value_label if value is None else value}"
-                for cell, value in data.placements
-            )
-        )
-        label = (
-            f"{definition.value_label} 확정" if definition.value_label else "확정 칸"
-        )
-        effects.append((f"{label} · {len(items)}", items))
-    if data.eliminations:
-        items = tuple(
-            dict.fromkeys(
-                f"{cell_name(cell)}: {', '.join(map(str, values))}"
-                if values
-                else f"{cell_name(cell)} = X"
-                for cell, values in data.eliminations
-            )
-        )
-        label = (
-            "후보 제거" if any(values for _, values in data.eliminations) else "X 기입"
-        )
-        effects.append((f"{label} · {len(items)}", items))
     annotations = [(data.technique, ACCENT)] if data.technique else []
     if frame.active_assumption is not None:
         annotations.append(("한 단계 가정 중", ORANGE))
-    region_colors = ()
-    if data.region_labels:
-        from .board import region_palette
-
-        palette = region_palette(
-            tuple(
-                dict.fromkeys(
-                    value for row in grid for value in row if value is not None
-                )
-            )
-        )
-        region_colors = tuple(palette[label] for label in data.region_labels)
+    counted_effects = []
+    for label, items in effects:
+        if items:
+            unique_items = tuple(dict.fromkeys(items))
+            counted_effects.append((f"{label} · {len(unique_items)}", unique_items))
     return PlaybackDetails(
         title=title,
         reason=reason or title,
-        effects=tuple(effects),
+        effects=tuple(counted_effects),
         annotations=tuple(annotations),
         assumption=decision if frame.active_assumption is not None else "",
         region_colors=region_colors,

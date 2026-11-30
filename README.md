@@ -62,7 +62,8 @@ GitHub Actions는 pull request에서 웹 빌드를 검사하고 `main` 갱신 �
 - `puzzle_common/input_dialog.py`, `board.py`, `playback.py`: 공통 편집기·렌더러·재생기
 - `puzzle_common/engine.py`: 논리 고정점·가정·반증·탐색과 불변 실행 기록, 공통 SolveResult
 - `puzzle_common/presentation.py`: 원본 실행 기록의 단계 변환과 공통 풀이 설명
-- `meow/definition.py`, `sudoku/definition.py`: 규칙·파서·프롬프트·예제와 상태·추론 데이터 제공
+- `meow/definition.py`, `sudoku/definition.py`에서 입력·예제·풀이·표시 함수를 공통 앱에 연결합니다.
+- `meow/presentation.py`, `sudoku/presentation.py`에서 편집 보드와 풀이 단계의 기호·강조·설명을 구성하고 퍼즐별 실행 기록을 검증합니다.
 - `meow/`, `sudoku/`: 퍼즐 모델·고유 검증·기법·알고리즘과 예제
 - `scripts/build_web.py`: 단일 웹 번들과 기존 주소의 연결 페이지 생성
 - `tests/common/`, `tests/meow/`, `tests/sudoku/`: 공통 계약과 퍼즐별 회귀 검사
