@@ -1,5 +1,7 @@
 """Board views and playback explanations for sudoku."""
 
+from dataclasses import replace
+
 from puzzle_common.coordinates import cell_name
 from puzzle_common.engine import SolveResult
 from puzzle_common.presentation import FrameKind, PlaybackFrame, describe_frame
@@ -12,9 +14,11 @@ from puzzle_common.ui_style import (
     PRIMARY_DARK,
     PRIMARY_LIGHT,
     RED,
+    WHITE,
 )
 from puzzle_common.view import (
     BoardView,
+    CandidateChange,
     CellMark,
     CellView,
     FrameData,
@@ -40,6 +44,7 @@ _TECHNIQUE_LABELS = {
     **{technique: technique.value.replace("_", " ").title() for technique in Technique},
     Technique.LOCKED_CANDIDATES_POINTING: "Locked Candidates — Pointing",
     Technique.LOCKED_CANDIDATES_CLAIMING: "Locked Candidates — Claiming",
+    Technique.HIDDEN_SINGLE: "숨은 싱글  ·  Hidden Single",
     Technique.REFUTATION: "귀류법",
 }
 
@@ -47,6 +52,11 @@ PROBE_DESCRIPTION = (
     "2후보 셀의 가정을 H1 점수 순으로 살펴봅니다. "
     "같은 점수에서는 정체된 가정보다 새 가정을 먼저 시도합니다."
 )
+
+
+def _unit_name(index: int) -> str:
+    group, number = divmod(index, SIZE)
+    return f"{number + 1}{('행', '열', '번 구역')[group]}"
 
 
 def _contradiction_message(witness: ContradictionWitness) -> str:
@@ -60,14 +70,7 @@ def _contradiction_message(witness: ContradictionWitness) -> str:
         and witness.unit_index is not None
         and len(witness.digits) == 1
     ):
-        index = witness.unit_index
-        unit_name = (
-            f"{index + 1}행"
-            if index < SIZE
-            else f"{index - SIZE + 1}열"
-            if index < 2 * SIZE
-            else f"{index - 2 * SIZE + 1}번 박스"
-        )
+        unit_name = _unit_name(witness.unit_index)
         return (
             f"모순을 발견했습니다. {unit_name}에 숫자 {min(witness.digits)}가 "
             "들어갈 곳이 없습니다."
@@ -174,13 +177,15 @@ def editor_view(grid: Grid) -> BoardView:
     )
 
 
-def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
-    data = frame_data(grid, frame)
+def frame_view(grid: Grid, frame: PlaybackFrame, data: FrameData) -> BoardView:
     placed = {cell for cell, _ in data.placements}
     removed = dict(data.eliminations)
     active = (
         frame.active_assumption.cell if frame.active_assumption is not None else None
     )
+    focus = data.contradiction_context or data.contradiction_cells
+    if not focus and data.context in UNITS:
+        focus = data.context
     groups = (
         (set(data.context), (*PRIMARY_LIGHT, 42)),
         (set(data.contradiction_context), (*RED, 35)),
@@ -222,18 +227,33 @@ def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
                 )
                 for candidate in sorted(data.candidates[row][column] | eliminated)
             )
+        background = WHITE
+        if cell in placed and cell != active:
+            background = (210, 250, 166)
+            highlights = []
+        elif (
+            cell in focus
+            and not frame.contradiction
+            and cell not in removed
+            and cell != active
+            and cell not in data.evidence
+        ):
+            background = (236, 249, 223)
+            highlights = []
         return CellView(
+            background=background,
             marks=marks,
             highlights=tuple(highlights),
-            outline=ORANGE if cell == active else None,
+            outline=ORANGE if cell == active else ACCENT if cell in placed else None,
         )
 
     cells = tuple(tuple(cell_view(r, c) for r, c in row) for row in ROWS)
-    return BoardView(frame.snapshot, cells, REGIONS)
+    return BoardView(frame.snapshot, cells, REGIONS, focus, bool(frame.contradiction))
 
 
-def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackDetails:
-    data = frame_data(grid, frame)
+def describe(
+    frame: PlaybackFrame, result: SolveResult, data: FrameData
+) -> PlaybackDetails:
     placed = tuple(f"{cell_name(cell)} = {value}" for cell, value in data.placements)
     eliminated = tuple(
         f"{cell_name(cell)}: {', '.join(map(str, values))}"
@@ -245,7 +265,7 @@ def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackD
         if assumption is not None
         else ""
     )
-    return describe_frame(
+    details = describe_frame(
         frame,
         result,
         data,
@@ -253,3 +273,42 @@ def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackD
         probe_description=PROBE_DESCRIPTION,
         effects=(("확정 칸", placed), ("후보 제거", eliminated)),
     )
+    if frame.kind is not FrameKind.DEDUCTION:
+        return details
+    if len(placed) == 1:
+        assignment = frame.deduction.assignments[0]
+        (r, c), digit = assignment.cell, assignment.value
+        ends_in_consonant = digit in (1, 3, 6, 7, 8)
+        target = cell_name(assignment.cell)
+        if data.context in UNITS:
+            unit = _unit_name(UNITS.index(data.context))
+            target = unit
+            if frame.deduction.technique is Technique.HIDDEN_SINGLE:
+                subject = "이" if ends_in_consonant else "가"
+                position = (
+                    "첫",
+                    "두",
+                    "세",
+                    "네",
+                    "다섯",
+                    "여섯",
+                    "일곱",
+                    "여덟",
+                    "아홉",
+                )[data.context.index(assignment.cell)]
+                details = replace(
+                    details,
+                    reason=f"{unit}에서 {digit}{subject} 후보로 남은 칸은\n{position} 번째 칸({cell_name(assignment.cell)})뿐이에요.",
+                )
+        change = None
+        if frame.before is not None:
+            candidates = frame.before[1][r][c]
+            if digit in candidates:
+                change = CandidateChange(assignment.cell, candidates, digit)
+        particle = "을" if ends_in_consonant else "를"
+        return replace(
+            details, headline=f"{target}에서 {digit}{particle} 확정해요", change=change
+        )
+    if placed:
+        return replace(details, headline=f"{len(placed)}칸을 확정해요")
+    return replace(details, headline=f"{len(eliminated)}칸에서 후보를 지워요")

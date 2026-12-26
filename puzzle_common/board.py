@@ -1,14 +1,15 @@
 """The single renderer for immutable puzzle board projections."""
 
 import colorsys
-from functools import cache
+from functools import cache, lru_cache
 
 import pygame
 
 from .layout import BoardLayout
 from .ui_style import (
-    ACCENT_YELLOW,
-    ACCENT_YELLOW_LIGHT,
+    ACCENT,
+    BLACK,
+    GRAY,
     GRID_LINE,
     GRID_REGION_LINE,
     WHITE,
@@ -37,79 +38,62 @@ def region_palette(labels: tuple[str, ...]) -> dict[str, Color]:
     return palette
 
 
-def _draw_cat(
-    screen: pygame.Surface,
-    rect: pygame.Rect,
-    color: Color,
-) -> None:
-    """Draw a scalable cat face without depending on an external image asset."""
-
-    size = min(rect.width, rect.height)
-    center_x, center_y = rect.center
-    if size < 18:
-        radius = max(2, size // 4)
-        pygame.draw.circle(screen, color, rect.center, radius)
-        for side in (-1, 1):
-            ear_x = center_x + side * radius
-            pygame.draw.polygon(
-                screen,
-                color,
-                (
-                    (ear_x, center_y - radius // 2),
-                    (ear_x, center_y - radius * 2),
-                    (center_x, center_y - radius),
-                ),
-            )
-        return
-
-    radius = max(5, round(size * 0.27))
-    head_y = center_y + round(size * 0.04)
-    ear_height = max(4, round(size * 0.23))
-    ear_spread = max(4, round(size * 0.2))
+@lru_cache(maxsize=64)
+def _cat_icon(size: int, color: Color) -> pygame.Surface:
+    """Draw once at high resolution so ears and facial features stay smooth."""
+    icon = pygame.Surface((320, 320), pygame.SRCALPHA)
     for side in (-1, 1):
         pygame.draw.polygon(
+            icon,
+            color,
+            [
+                (160 + side * x, y)
+                for x, y in ((44, 95), (96, 51), (104, 51), (109, 140))
+            ],
+        )
+        pygame.draw.circle(icon, color, (160 + side * 100, 56), 5)
+    pygame.draw.ellipse(icon, color, (44, 83, 232, 181))
+    for side in (-1, 1):
+        pygame.draw.ellipse(icon, WHITE, (149 + side * 50, 150, 22, 35))
+        if size >= 32:
+            pygame.draw.circle(icon, (252, 153, 159), (160 + side * 80, 198), 10)
+    pygame.draw.polygon(icon, (255, 187, 197), [(147, 187), (173, 187), (160, 201)])
+    if size >= 32:
+        pygame.draw.lines(
+            icon,
+            WHITE,
+            False,
+            [(136, 204), (146, 210), (160, 202), (174, 210), (184, 204)],
+            6,
+        )
+    return pygame.transform.smoothscale(icon, (size, size))
+
+
+def draw_cat(screen: pygame.Surface, rect: pygame.Rect, color: Color) -> None:
+    size = min(100, rect.width, rect.height)
+    icon = _cat_icon(size, color)
+    screen.blit(icon, icon.get_rect(center=rect.center))
+
+
+def draw_cross(screen: pygame.Surface, rect: pygame.Rect, color: Color) -> None:
+    old = color == GRAY
+    half = max(2, round(rect.width * (0.105 if old else 0.17)))
+    x, y = rect.center
+    width = 1 if rect.width < 30 else 2 if old else 3
+    for sign in (1, -1):
+        pygame.draw.line(
             screen,
             color,
-            (
-                (center_x + side * (radius - 2), head_y - radius // 2),
-                (center_x + side * ear_spread, head_y - radius - ear_height),
-                (center_x + side, head_y - radius + 2),
-            ),
+            (x - half, y + sign * half),
+            (x + half, y - sign * half),
+            width,
         )
-    pygame.draw.circle(screen, color, (center_x, head_y), radius)
-
-    face = WHITE
-    eye_y = head_y - radius // 5
-    eye_offset = max(2, radius // 3)
-    eye_radius = max(1, radius // 8)
-    pygame.draw.circle(screen, face, (center_x - eye_offset, eye_y), eye_radius)
-    pygame.draw.circle(screen, face, (center_x + eye_offset, eye_y), eye_radius)
-    nose_y = head_y + radius // 5
-    pygame.draw.polygon(
-        screen,
-        (244, 114, 182),
-        (
-            (center_x - 2, nose_y),
-            (center_x + 2, nose_y),
-            (center_x, nose_y + 3),
-        ),
-    )
-    whisker_length = max(4, radius // 2)
-    for offset in (-2, 2):
-        y = nose_y + offset
-        for side in (-1, 1):
-            x = center_x + side * 3
-            pygame.draw.line(
-                screen, face, (x, y), (x + side * whisker_length, y + offset // 2)
-            )
 
 
-def _draw_x(screen: pygame.Surface, rect: pygame.Rect, color: Color) -> None:
-    padding = max(2, rect.width // 5)
-    width = max(1, rect.width // 13)
-    inner = rect.inflate(-2 * padding, -2 * padding)
-    pygame.draw.line(screen, color, inner.topleft, inner.bottomright, width)
-    pygame.draw.line(screen, color, inner.topright, inner.bottomleft, width)
+def candidate_center(rect: pygame.Rect, slot: int) -> tuple[int, int]:
+    row, col = divmod(slot, 3)
+    stride = (rect.width - 6) // 3
+    return rect.centerx + (col - 1) * stride, rect.centery + (row - 1) * stride
 
 
 def _fit_text(text: str, font: pygame.font.Font, width: int) -> str:
@@ -133,46 +117,63 @@ def draw_board(
     selected_cell: Cell | None = None,
 ) -> None:
     """Draw cells, fixed marks, highlights and boundaries from display data."""
+    if selected_cell is not None and not all(
+        0 <= index < view.size for index in selected_cell
+    ):
+        raise ValueError("선택한 셀이 보드 밖에 있습니다.")
     if layout.board_rect.size != (view.size * layout.cell_size,) * 2:
         raise ValueError("보드 표시와 레이아웃 크기가 일치해야 합니다.")
     for row_index, row in enumerate(view.cells):
         for column, cell in enumerate(row):
             rect = layout.cell_rect((row_index, column))
-            pygame.draw.rect(screen, cell.background, rect)
+            background = cell.background
+            if selected_cell is not None and background == WHITE:
+                sr, sc = selected_cell
+                if (
+                    row_index == sr
+                    or column == sc
+                    or view.regions[row_index][column] == view.regions[sr][sc]
+                ):
+                    background = (237, 234, 255)
+                if cell.marks and cell.marks == view.cells[sr][sc].marks:
+                    background = (216, 208, 255)
+                if (row_index, column) == selected_cell:
+                    background = (202, 191, 255)
+            pygame.draw.rect(screen, background, rect)
             for color in cell.highlights:
                 overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
                 overlay.fill(color)
                 screen.blit(overlay, rect.topleft)
             for mark in cell.marks:
-                mark_rect = rect
                 if mark.slot is not None:
-                    mark_row, mark_column = divmod(mark.slot, 3)
-                    mark_rect = pygame.Rect(
-                        rect.left + mark_column * rect.width // 3,
-                        rect.top + mark_row * rect.height // 3,
-                        rect.width // 3,
-                        rect.height // 3,
-                    )
+                    x, y = candidate_center(rect, mark.slot)
+                    digit = fonts.candidate.render(mark.text, True, mark.color)
+                    screen.blit(digit, digit.get_rect(center=(x, y)))
+                    if mark.struck:
+                        half = min(5, rect.width // 6 - 1)
+                        pygame.draw.line(
+                            screen, mark.color, (x - half, y), (x + half, y), 2
+                        )
+                    continue
                 if mark.kind == "cat":
-                    _draw_cat(screen, mark_rect, mark.color)
+                    draw_cat(screen, rect, mark.color)
                 elif mark.kind == "cross":
-                    _draw_x(screen, mark_rect, mark.color)
+                    draw_cross(screen, rect, mark.color)
                 elif mark.text:
                     font = (
                         fonts.candidate
-                        if mark.slot is not None
-                        or fonts.number.get_height() > mark_rect.height - 4
+                        if fonts.number.get_height() > rect.height - 4
                         else fonts.number
                     )
-                    text = _fit_text(mark.text, font, max(1, mark_rect.width - 5))
+                    text = _fit_text(mark.text, font, max(1, rect.width - 5))
                     if not font.size(text)[0]:
                         continue
                     rendered = font.render(text, True, mark.color)
                     width, height = rendered.get_size()
                     scale = min(
                         1,
-                        max(1, mark_rect.width - 5) / max(1, width),
-                        max(1, mark_rect.height - 4) / max(1, height),
+                        max(1, rect.width - 5) / max(1, width),
+                        max(1, rect.height - 4) / max(1, height),
                     )
                     if scale < 1:
                         rendered = pygame.transform.smoothscale(
@@ -182,27 +183,43 @@ def draw_board(
                                 max(1, round(height * scale)),
                             ),
                         )
-                    screen.blit(rendered, rendered.get_rect(center=mark_rect.center))
-                if mark.struck:
-                    half_width = min(5, max(1, mark_rect.width // 2 - 1))
-                    x, y = mark_rect.center
-                    pygame.draw.line(
-                        screen, mark.color, (x - half_width, y), (x + half_width, y)
-                    )
+                    screen.blit(rendered, rendered.get_rect(center=rect.center))
             if cell.outline is not None:
                 pygame.draw.rect(screen, cell.outline, rect.inflate(-4, -4), width=3)
+    draw_boundaries(screen, layout.board_rect, view)
+    if view.focus:
+        _draw_focus(screen, layout, view)
+    if selected_cell is not None:
+        rect = layout.cell_rect(selected_cell).inflate(-4, -4)
+        pygame.draw.rect(screen, WHITE, rect, 3, border_radius=4)
+        pygame.draw.rect(screen, BLACK, rect, 2, border_radius=4)
+
+
+def draw_boundaries(
+    screen: pygame.Surface,
+    board: pygame.Rect,
+    view: BoardView,
+    *,
+    width: int | None = None,
+) -> None:
+    cell_size = board.width // view.size
     draw_grid_lines(
         screen,
-        layout.board_rect.topleft,
-        layout.cell_size,
+        board.topleft,
+        cell_size,
         view.size,
         color=GRID_LINE,
         width=1,
     )
-    width = max(2, min(4, layout.cell_size // 12))
+    width = width or max(2, min(4, cell_size // 12))
     for row, regions in enumerate(view.regions):
         for column, region in enumerate(regions):
-            rect = layout.cell_rect((row, column))
+            rect = pygame.Rect(
+                board.x + column * cell_size,
+                board.y + row * cell_size,
+                cell_size,
+                cell_size,
+            )
             if column == 0 or regions[column - 1] != region:
                 pygame.draw.line(
                     screen, GRID_REGION_LINE, rect.topleft, rect.bottomleft, width
@@ -211,17 +228,24 @@ def draw_board(
                 pygame.draw.line(
                     screen, GRID_REGION_LINE, rect.topleft, rect.topright, width
                 )
-    board = layout.board_rect
     pygame.draw.line(screen, GRID_REGION_LINE, board.topright, board.bottomright, width)
     pygame.draw.line(
         screen, GRID_REGION_LINE, board.bottomleft, board.bottomright, width
     )
-    if selected_cell is not None:
-        row, column = selected_cell
-        if not 0 <= row < view.size or not 0 <= column < view.size:
-            raise ValueError("선택한 셀이 보드 밖에 있습니다.")
-        rect = layout.cell_rect(selected_cell).inflate(-4, -4)
-        overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
-        overlay.fill((*ACCENT_YELLOW_LIGHT, 60))
-        screen.blit(overlay, rect.topleft)
-        pygame.draw.rect(screen, ACCENT_YELLOW, rect, width=3)
+
+
+def _draw_focus(screen: pygame.Surface, layout: BoardLayout, view: BoardView) -> None:
+    """Trace just the perimeter, preserving the original region colors."""
+    cells = set(view.focus)
+    color = (178, 43, 56) if view.conflict else ACCENT
+    width = 2 if layout.cell_size < 46 else 3
+    for row, col in cells:
+        box = layout.cell_rect((row, col))
+        if (row - 1, col) not in cells:
+            pygame.draw.line(screen, color, box.topleft, box.topright, width)
+        if (row + 1, col) not in cells:
+            pygame.draw.line(screen, color, box.bottomleft, box.bottomright, width)
+        if (row, col - 1) not in cells:
+            pygame.draw.line(screen, color, box.topleft, box.bottomleft, width)
+        if (row, col + 1) not in cells:
+            pygame.draw.line(screen, color, box.topright, box.bottomright, width)

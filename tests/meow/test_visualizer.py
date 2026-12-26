@@ -58,7 +58,7 @@ def test_core_frames_render(stalled_probe_puzzle: Puzzle) -> None:
     visualizer.draw()
     details = visualizer._presentation(visualizer.current_frame)
     assert details.assumption.endswith(" = 고양이")
-    assert details.annotations
+    assert details.technique
 
 
 def test_presentation_keeps_structured_effects_and_reason() -> None:
@@ -68,7 +68,7 @@ def test_presentation_keeps_structured_effects_and_reason() -> None:
 
     details = visualizer._presentation(visualizer.current_frame)
 
-    assert any(label == "기본 추론" for label, _ in details.annotations)
+    assert details.technique == "기본 추론"
     assert "R1C3" in details.reason
     assert details.effects == (("고양이 확정 · 1", ("R1C3 = 고양이",)),)
     assert details.region_colors
@@ -95,9 +95,12 @@ def test_new_exclusion_preserves_region_color_and_uses_red_x() -> None:
         .background
     )
 
-    padding = max(2, rect.width // 5)
-    x_start = (rect.left + padding, rect.top + padding)
-    assert tuple(visualizer.screen.get_at(x_start)[:3]) == RED
+    # New exclusions are red, with enough space to see the region behind them.
+    x, y = rect.center
+    arm = rect.width // 7
+    assert visualizer.screen.get_at((x - arm, y - arm))[:3] == RED
+    assert visualizer.screen.get_at((x + arm, y - arm))[:3] == RED
+    assert visualizer.screen.get_at((x - 2 * arm, y - 2 * arm))[:3] != RED
 
 
 def test_related_region_chip_uses_the_board_region_color() -> None:
@@ -159,3 +162,38 @@ def test_invalid_final_snapshot_is_rejected_before_display_configuration(
 
     with pytest.raises(ValueError if foreign_snapshot else TypeError):
         PlaybackScreen(DEFINITION, puzzle.region_grid, invalid)
+
+
+def test_contradiction_highlights_the_blocked_column_until_restore():
+    grid = DEFINITION.presets["극한"]
+    player = PlaybackScreen(DEFINITION, grid, DEFINITION.solve(grid))
+    index = next(
+        i
+        for i, f in enumerate(player.frames)
+        if f.kind is FrameKind.PROBE_END and f.assumption == (2, 5)
+    )
+    frame = player.frames[index]
+    view = DEFINITION.frame_view(grid, frame)
+    assert view.conflict
+    assert view.focus == tuple((i, 7) for i in range(8))
+    assert all(view.cells[r][c].marks[0].color == RED for r, c in view.focus)
+    assert view.cells[2][5].outline == ORANGE
+    assert player._presentation(frame).blocked_unit == "8열"
+    player._set_index(index)
+    player.draw()
+    assert player.details_max_scroll == 0
+    restored = player.frames[index + 1]
+    assert not DEFINITION.frame_view(grid, restored).focus
+    assert not player._presentation(restored).blocked_unit
+
+
+def test_final_board_keeps_cats_but_hides_exclusions_only_at_completion():
+    grid = DEFINITION.presets["극한"]
+    player = PlaybackScreen(DEFINITION, grid, DEFINITION.solve(grid))
+    finished = DEFINITION.frame_view(grid, player.frames[-1])
+    marks = [m.kind for row in finished.cells for cell in row for m in cell.marks]
+    assert marks == ["cat"] * len(grid)
+    prior = DEFINITION.frame_view(grid, player.frames[-2])
+    assert any(
+        m.kind == "cross" for row in prior.cells for cell in row for m in cell.marks
+    )

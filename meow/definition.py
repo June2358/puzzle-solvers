@@ -121,6 +121,6 @@ DEFINITION = PuzzleDefinition(
     frame_data=presentation.frame_data,
     validate_frame=presentation.validate_frame,
     editor_view=presentation.editor_view,
-    frame_view=presentation.frame_view,
-    describe=presentation.describe,
+    build_board=presentation.frame_view,
+    build_details=presentation.describe,
 )

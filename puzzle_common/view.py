@@ -26,6 +26,7 @@ class FrameData:
     technique: str = ""
     reason: str = ""
     contradiction: str = ""
+    blocked_unit: str = ""
     region_labels: tuple[str, ...] = ()
 
 
@@ -59,6 +60,8 @@ class BoardView:
     source: object
     cells: tuple[tuple[CellView, ...], ...]
     regions: tuple[tuple[object, ...], ...]
+    focus: tuple[Cell, ...] = ()
+    conflict: bool = False
 
     def __post_init__(self) -> None:
         size = len(self.cells)
@@ -79,10 +82,20 @@ class BoardView:
 
 
 @dataclass(frozen=True, slots=True)
+class CandidateChange:
+    cell: Cell
+    candidates: frozenset[int]
+    value: int
+
+
+@dataclass(frozen=True, slots=True)
 class PlaybackDetails:
     title: str
     reason: str
     effects: EffectGroups = ()
-    annotations: tuple[tuple[str, Color], ...] = ()
+    technique: str = ""
     assumption: str = ""
     region_colors: tuple[Color, ...] = ()
+    headline: str = ""
+    blocked_unit: str = ""
+    change: CandidateChange | None = None

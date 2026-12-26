@@ -9,7 +9,7 @@ from sample_puzzles import UNIQUE_GRID, UNIQUE_SOLUTION
 from puzzle_common.engine import SolveResult
 from puzzle_common.playback import PlaybackScreen
 from puzzle_common.presentation import FrameKind
-from puzzle_common.ui_style import ACCENT_YELLOW, ORANGE, RED, wrap_text
+from puzzle_common.ui_style import ACCENT_YELLOW, RED, wrap_text
 from sudoku.board import Grid, Puzzle
 from sudoku.definition import DEFINITION, load_puzzle_catalog
 from sudoku.solve_types import Assignment, Elimination, Technique, TechniqueResult
@@ -46,10 +46,7 @@ def test_presentation_keeps_assumption_reason_and_structured_effects() -> None:
     assert details.reason == "표시된 칸에 가능한 후보가 하나뿐입니다."
     assert details.effects == (("확정 칸 · 1", ("R2C7 = 5",)),)
     assert details.assumption == "R2C3 = 1"
-    assert [text for text, _ in details.annotations] == [
-        "Naked Single",
-        "한 단계 가정 중",
-    ]
+    assert details.technique == "Naked Single"
     visualizer.draw()
 
 
@@ -68,7 +65,7 @@ def test_multiple_solution_warning_and_last_digit_label() -> None:
         and all(value for row in step.snapshot[0] for value in row)
     )
     details = visualizer._presentation(visualizer.current_frame)
-    assert details.annotations[0][0] == "Last Digit"
+    assert details.technique == "Last Digit"
     visualizer.draw()
 
 
@@ -143,7 +140,6 @@ def test_restore_explains_the_failed_attempt_without_orange_highlighting() -> No
     assert details.title == "원래 상태 복원"
     assert "원래 상태" in details.reason
     assert details.assumption == ""
-    assert ("한 단계 가정 중", ORANGE) not in details.annotations
 
     visualizer._draw_board(frame)
     with_decision = pygame.image.tobytes(visualizer.screen, "RGB")
@@ -182,7 +178,6 @@ def test_refutation_keeps_red_fill_but_has_no_active_assumption() -> None:
     assert frame.active_assumption is None
     assert details.title == "귀류 결론"
     assert details.assumption == ""
-    assert ("한 단계 가정 중", ORANGE) not in details.annotations
     visualizer._draw_board(frame)
 
     view = DEFINITION.frame_view(puzzle.grid, frame)
@@ -262,3 +257,22 @@ def test_run_yields_a_frame_then_handles_a_quit_event(
     assert asyncio.run(visualizer.run()) is False
     assert draw_calls == [None]
     assert len(frame_calls) == 1
+
+
+def test_hidden_single_uses_original_candidates_when_seeking_backwards():
+    grid = DEFINITION.presets["극한"]
+    player = PlaybackScreen(DEFINITION, grid, DEFINITION.solve(grid))
+    player._set_index(player.frame_count - 1)
+    player._set_index(2)
+    player.draw()
+    frame = player.current_frame
+    view = DEFINITION.frame_view(grid, frame)
+    details = player._presentation(frame)
+    assert view.focus == tuple((6, i) for i in range(9))
+    assert not view.conflict
+    assert details.change.cell == (6, 0)
+    assert details.change.candidates == {1, 3, 4, 8}
+    assert details.change.value == 8
+    assert "7행" in details.headline and "R7C1" in details.reason
+    # The preceding wave assigns six cells, so one illustration would mislead.
+    assert player._presentation(player.frames[1]).change is None

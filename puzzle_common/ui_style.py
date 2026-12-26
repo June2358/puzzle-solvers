@@ -10,27 +10,29 @@ import pygame
 type Color = tuple[int, int, int]
 
 # Primary and accent colors are intentionally dark enough for compact Korean text.
-PRIMARY = (37, 99, 235)
 PRIMARY_DARK = (30, 64, 175)
 PRIMARY_LIGHT = (191, 219, 254)
 
 ACCENT = (21, 128, 61)
 ACCENT_LIGHT = (187, 247, 208)
 ACCENT_YELLOW = (250, 204, 21)
-ACCENT_YELLOW_LIGHT = (254, 240, 138)
 
 WHITE = (255, 255, 255)
-APP_BACKGROUND = (246, 248, 252)
-SURFACE_SUBTLE = (248, 250, 252)
-SURFACE_HOVER = (239, 246, 255)
+# The control surfaces stay dark while printed puzzle cells retain their light palette.
+APP_BACKGROUND = (17, 20, 32)
+PANEL = (29, 34, 51)
+CONTROL = (44, 51, 72)
+CONTROL_HOVER = (59, 69, 94)
+EDGE = (69, 79, 104)
+MUTED = (182, 193, 215)
+LIME = (197, 248, 112)
+LILAC = (191, 179, 255)
+CORAL = (255, 159, 151)
 BLACK = (15, 23, 42)
 GRAY = (71, 85, 105)
-LIGHT_GRAY = (226, 232, 240)
-BORDER = (203, 213, 225)
 GRID_LINE = (148, 163, 184)
 GRID_REGION_LINE = (30, 41, 59)
-GRID_BOX_LINE = GRID_REGION_LINE
-CANDIDATE_GRAY = (100, 116, 139)
+CANDIDATE_GRAY = (69, 86, 117)
 
 RED = (220, 38, 38)
 RED_LIGHT = (254, 202, 202)
@@ -53,6 +55,8 @@ class Fonts:
     heading: pygame.font.Font
     title: pygame.font.Font
     info: pygame.font.Font
+    caption: pygame.font.Font
+    display: pygame.font.Font
 
 
 def get_fonts(*, number_size: int = 36, candidate_size: int = 13) -> Fonts:
@@ -69,6 +73,8 @@ def get_fonts(*, number_size: int = 36, candidate_size: int = 13) -> Fonts:
         heading=pygame.font.Font(semibold, 19),
         title=pygame.font.Font(semibold, 25),
         info=pygame.font.Font(regular, 15),
+        caption=pygame.font.Font(semibold, 15),
+        display=pygame.font.Font(semibold, 32),
     )
 
 
@@ -94,11 +100,17 @@ def wrap_text(text: str, font: pygame.font.Font, max_width: int) -> tuple[str, .
         for character in paragraph:
             candidate = current + character
             if current and font.size(candidate)[0] > max_width:
-                lines.append(current.rstrip())
-                current = character.lstrip()
+                prefix, _, tail = candidate.rpartition(" ")
+                if prefix:
+                    lines.append(prefix.rstrip())
+                    current = tail
+                else:
+                    lines.append(current.rstrip())
+                    current = character.lstrip()
             else:
                 current = candidate
-        lines.append(current.rstrip())
+        if current or not paragraph:
+            lines.append(current.rstrip())
     return tuple(lines)
 
 

@@ -65,7 +65,7 @@ def test_shared_frames_keep_native_deductions_and_probe_context():
             data = DEFINITION.frame_data(frame.snapshot.puzzle.region_grid, frame)
             assert data.technique == SOLVER_ALGORITHM_LABELS[frame.deduction.algorithm]
             assert details.reason == data.reason
-            assert any(label == data.technique for label, _ in details.annotations)
+            assert details.technique == data.technique
             assert bool(details.assumption) == (frame.active_assumption is not None)
 
 

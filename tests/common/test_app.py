@@ -23,12 +23,15 @@ def editor_sequence(monkeypatch, steps):
     received = []
 
     class Editor:
-        def __init__(self, definition, initial_grid=None, initial_error=None):
-            received.append((definition.key, initial_grid, initial_error))
-            self.result, self.draft, self.quit_requested = next(steps)
+        def __init__(self, definition, initial_grid=None):
+            self.key = definition.key
+            self.draft = initial_grid
+            self.validation_error = None
 
         async def run(self):
-            return self.result
+            received.append((self.key, self.draft, self.validation_error))
+            result, self.draft, self.quit_requested = next(steps)
+            return result
 
     monkeypatch.setattr(app, "InputDialog", Editor, raising=False)
     return received
@@ -119,6 +122,41 @@ def test_window_close_in_editor_exits_without_selector(monkeypatch, lifecycle):
     select_sequence(monkeypatch, ())
     asyncio.run(app.run_app(initial_key="meow"))
     assert lifecycle == ["init", "quit"]
+
+
+@pytest.mark.parametrize("invalid", (True, False))
+def test_rejected_submission_can_undo_last_edit(monkeypatch, invalid):
+    def reject(grid):
+        if invalid:
+            raise ValueError("중복된 숫자")
+        return SimpleNamespace(outcome=Outcome.UNSOLVABLE)
+
+    definition = replace(app.SUDOKU, solve=reject)
+    monkeypatch.setattr(app, "DEFINITIONS", (definition,))
+    original = definition.presets["쉬움"]
+    monkeypatch.setattr(app, "load_drafts", lambda _: {definition.key: original})
+    events = iter(
+        (
+            [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0)],
+            [pygame.event.Event(pygame.QUIT)],
+        )
+    )
+    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
+    draw = app.InputDialog.draw
+    restored = []
+
+    def edit(dialog):
+        if dialog.validation_error is None:
+            dialog._set_cell((0, 1), 2)
+        draw(dialog)
+        if dialog.validation_error:
+            assert dialog.undo_button.enabled
+            dialog._undo()
+            restored.append(dialog.draft)
+
+    monkeypatch.setattr(app.InputDialog, "draw", edit)
+    asyncio.run(app.run_app(definition.key))
+    assert restored == [original]
 
 
 def test_return_to_selector_drops_stale_error_and_preserves_changed_draft(
@@ -227,6 +265,34 @@ def test_player_window_close_exits_without_reopening_editor(monkeypatch, lifecyc
     assert lifecycle == ["init", "quit"]
 
 
+def test_selector_redraws_on_input_and_resize_but_not_idle_frames(monkeypatch):
+    frame = 0
+    draws = []
+    events = {
+        2: [pygame.event.Event(pygame.MOUSEMOTION, pos=(20, 30))],
+        3: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0)],
+        6: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0)],
+    }
+
+    async def advance(_clock):
+        nonlocal frame
+        frame += 1
+        assert frame <= 6
+
+    monkeypatch.setattr(app, "next_frame", advance)
+    monkeypatch.setattr(pygame.event, "get", lambda: events.get(frame, []))
+    monkeypatch.setattr(app, "_menu_size", lambda: (640 if frame < 5 else 480, 600))
+    pygame.init()
+    try:
+        selector = app.PuzzleSelector()
+        monkeypatch.setattr(selector, "draw", lambda: draws.append(frame))
+        assert asyncio.run(selector.run()) == app.DEFINITIONS[1].key
+        assert draws == [0, 2, 3, 5]
+        assert selector.screen.get_size() == (480, 600)
+    finally:
+        pygame.quit()
+
+
 def test_selector_keyboard_mouse_and_window_close():
     pygame.init()
     try:
@@ -275,3 +341,10 @@ def test_selector_keyboard_mouse_and_window_close():
         )
     finally:
         pygame.quit()
+
+
+def test_menu_previews_use_unique_puzzles_and_the_correct_cat_positions():
+    result = app.MEOW.solve(app._PREVIEW_REGIONS)
+    assert result.outcome is Outcome.UNIQUE
+    assert result.solution.cats == frozenset(enumerate(app._PREVIEW_CATS))
+    assert app.SUDOKU.solve(app.SUDOKU.presets["쉬움"]).outcome is Outcome.UNIQUE

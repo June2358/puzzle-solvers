@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pygame
 import pytest
@@ -139,6 +139,17 @@ def test_draw_delivers_the_exact_current_frame_to_both_hooks(playback, monkeypat
     assert delivered[0] is delivered[1] is playback.current_frame
 
 
+def test_board_and_details_share_one_projection_until_navigation(playback):
+    project = Mock(wraps=playback.definition.frame_data)
+    playback.definition = replace(playback.definition, frame_data=project)
+    for index in (1, 2, 1):
+        playback._set_index(index)
+        playback.draw()
+        playback.draw()
+        project.assert_called_once_with(playback.grid, playback.current_frame)
+        project.reset_mock()
+
+
 @pytest.mark.parametrize("app", ("regions", "digits"))
 def test_all_builtin_frames_render_effects_within_the_details_area(app):
     pygame.init()
@@ -199,6 +210,51 @@ def test_idle_frames_redraw_only_after_navigation(playback, monkeypatch):
 
     assert asyncio.run(playback.run())
     assert drawn == [0, 1]
+
+
+def test_seeking_pauses_playback_and_releases_on_mouse_up(playback):
+    track = playback.track
+    playback._toggle_autoplay()
+    playback._handle_events(
+        [
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=track.center),
+        ]
+    )
+    assert not playback.autoplay_enabled
+    assert playback.current_step_index == round((playback.frame_count - 1) / 2)
+    playback._handle_events(
+        [
+            pygame.event.Event(pygame.MOUSEMOTION, pos=track.midright),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1),
+            pygame.event.Event(pygame.MOUSEMOTION, pos=track.midleft),
+        ]
+    )
+    assert playback.current_step_index == playback.frame_count - 1
+    playback.draw()
+    assert not playback.next_button.enabled
+
+
+def test_mobile_playback_places_controls_before_explanation(playback, monkeypatch):
+    monkeypatch.setattr("puzzle_common.layout.browser_viewport", lambda: (390, 844))
+    playback._refresh_layout()
+    playback.draw()
+    assert playback.board_rect.bottom < playback.track.top
+    assert playback.track.bottom <= playback.play_button.rect.top
+    assert playback.next_button.rect.bottom < min(844, playback.details_rect.top)
+    width, height = playback.screen.get_size()
+    playback._handle_events(
+        [
+            pygame.event.Event(
+                pygame.FINGERDOWN, finger_id=2, x=0.5, y=playback.track.centery / height
+            ),
+            pygame.event.Event(
+                pygame.FINGERMOTION, finger_id=2, x=playback.track.left / width, y=0.5
+            ),
+            pygame.event.Event(pygame.FINGERUP, finger_id=2),
+        ]
+    )
+    assert playback.current_step_index == 0
+    assert playback._scrubbing is None
 
 
 def test_hold_ignores_os_repeat_then_uses_elapsed_time(playback):

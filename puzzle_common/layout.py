@@ -68,7 +68,10 @@ def get_board_layout(
     board_rect = pygame.Rect((0, 0), (cell_size * size,) * 2)
     if width < desktop_width:
         board_rect.midtop = (width // 2, GRID_START_Y)
-        panel_rect = pygame.Rect(12, board_rect.bottom + 28, width - 24, panel_height)
+        panel_rect = pygame.Rect(
+            0, board_rect.bottom + 16, min(width - 24, BOARD_AREA + 36), panel_height
+        )
+        panel_rect.centerx = width // 2
         return BoardLayout(
             cell_size, board_rect, panel_rect, (width, panel_rect.bottom + 20)
         )

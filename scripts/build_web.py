@@ -67,29 +67,79 @@ def build_web() -> None:
     with ZipFile(WEB_OUTPUT / "runtime.zip", "w", ZIP_DEFLATED) as archive:
         for path in runtime_files:
             archive.write(path, path.relative_to(PROJECT_ROOT).as_posix())
-    (WEB_OUTPUT / "pyscript.toml").write_text(
-        '[files]\n"./runtime.zip" = "./*"\n', encoding="utf-8"
-    )
     (WEB_OUTPUT / "index.html").write_text(
         """<!doctype html>
 <html lang="ko">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Puzzle Solvers · PyScript</title>
+  <title>퍼즐 솔버</title>
+  <meta name="theme-color" content="#111420">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111420'/%3E%3Cpath stroke='%23bfb3ff' stroke-width='7' stroke-dasharray='7 2' d='M3 7h26M3 16h26M3 25h26'/%3E%3Cpath fill='%23c5f870' d='M12 12h7v7h-7z'/%3E%3C/svg%3E">
+  <link rel="preload" href="./runtime.zip" as="fetch" crossorigin>
   <link rel="stylesheet" href="https://pyscript.net/releases/2026.7.3/core.css">
   <script type="module" src="https://pyscript.net/releases/2026.7.3/core.js"></script>
   <style>
-    body { margin: 0; min-height: 100dvh; background: #14161c;
+    :root { color-scheme: dark; scrollbar-color: #454f68 #111420; }
+    ::selection { background: #bfb3ff; color: #111420; }
+    :focus-visible { outline: 2px solid #bfb3ff; outline-offset: 2px; }
+    body { margin: 0; min-height: 100dvh; background: #111420;
            display: grid; place-items: center; }
     canvas { display: block; max-width: 100%; height: auto; touch-action: pan-y; }
+    #loading { position: fixed; inset: 0; display: grid; place-content: center;
+               justify-items: center; text-align: center; color: #b6c1d7;
+               font: 500 16px/1.6 system-ui, sans-serif; }
+    #loading strong { font-size: 30px; color: white; margin: 16px 0 4px; }
+    .tiles { display: grid; grid-template-columns: repeat(3, 16px); gap: 4px; }
+    .tiles i { height: 16px; border-radius: 4px; background: white; }
+    .tiles i:nth-child(even) { background: #bfb3ff; }
+    .tiles i:nth-child(5) { background: #c5f870; }
+    @media (prefers-reduced-motion: no-preference) {
+      .tiles i { animation: breathe 1.5s ease-in-out infinite; }
+      .tiles i:nth-child(even) { animation-delay: .15s; }
+      .tiles i:nth-child(5) { animation-delay: .3s; }
+      @keyframes breathe { 50% { opacity: .5; transform: scale(.8); } }
+    }
+    #retry { margin-top: 18px; }
+    #retry a { display: inline-block; padding: 10px 18px; color: #111420;
+               text-decoration: none; background: #c5f870; border-radius: 10px; }
+    #puzzle-text-dialog-overlay button { cursor: pointer; }
+    #puzzle-text-dialog-overlay button:hover { filter: brightness(1.12); }
+    #puzzle-text-dialog-overlay button:active { filter: brightness(.85); }
+    #puzzle-text-dialog-textarea[aria-invalid=true] { outline-color: #ff9f97; }
   </style>
 </head>
 <body>
-  <canvas id="canvas" aria-label="퍼즐 솔버"></canvas>
+  <div id="loading" role="status">
+    <span class="tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <strong>퍼즐 솔버</strong>
+    풀이 도구를 준비하고 있어요
+    <div id="retry" hidden><a href="">다시 시도</a></div>
+  </div>
+  <canvas id="canvas" tabindex="-1" aria-label="퍼즐 솔버"></canvas>
   <script>
     {
+      setTimeout(() => document.getElementById("retry")?.removeAttribute("hidden"), 15000);
       const canvas = document.getElementById("canvas");
+      document.addEventListener("click", async event => {
+        const button = event.target.closest("#puzzle-text-dialog-overlay button[data-action=copy]");
+        if (!button) return;
+        const text = document.getElementById("puzzle-text-dialog-textarea");
+        try {
+          await navigator.clipboard.writeText(text.value);
+          button.textContent = "복사 완료";
+        } catch {
+          if (!text.isConnected) return;
+          text.focus();
+          text.select();
+          button.textContent = "직접 복사해 주세요";
+        }
+      });
+      new MutationObserver(() => {
+        if (canvas.getAttribute("aria-label") === document.title) return;
+        canvas.setAttribute("aria-label", document.title);
+        window.scrollTo(0, 0);
+      }).observe(document.querySelector("title"), {childList: true});
       for (const name of ["wheel", "touchstart", "touchmove", "touchend", "touchcancel"]) {
         window.addEventListener(name, event => {
           if (event.target === canvas && canvas.getBoundingClientRect().height > innerHeight) {
@@ -99,9 +149,11 @@ def build_web() -> None:
       }
     }
   </script>
-  <script type="py-game" config="pyscript.toml">
+  <script type="py-game" config='{"files":{"./runtime.zip":"./*"}}'>
+from js import document
 from puzzle_common.app import run_app
 
+document.getElementById("loading").remove()
 await run_app()
   </script>
 </body>

@@ -1,10 +1,12 @@
 """Board views and playback explanations for meow."""
 
+from dataclasses import replace
+
 from puzzle_common.board import region_palette
 from puzzle_common.coordinates import cell_name
 from puzzle_common.engine import LogicStatus, SolveResult
 from puzzle_common.presentation import FrameKind, PlaybackFrame, describe_frame
-from puzzle_common.ui_style import ACCENT, BLACK, GRAY, ORANGE, PRIMARY_DARK, RED
+from puzzle_common.ui_style import ACCENT, BLACK, GRAY, ORANGE, RED
 from puzzle_common.view import (
     BoardView,
     CellMark,
@@ -28,20 +30,12 @@ def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
     snapshot = frame.snapshot
     puzzle = snapshot.puzzle
     deduction = frame.deduction
-    if deduction is not None:
-        region_indices = tuple(
-            ref.index for ref in deduction.evidence_units if ref.kind is UnitKind.REGION
-        )
-    elif frame.kind in (FrameKind.LOGIC_END, FrameKind.PROBE_END) and (
-        frame.status is LogicStatus.CONTRADICTION
-    ):
-        region_indices = tuple(
-            index
-            for index, region in enumerate(puzzle.regions)
-            if not snapshot.cats_in(region) and not snapshot.candidates_for(region)
-        )
-    else:
-        region_indices = ()
+    issue = (
+        snapshot.contradiction()
+        if frame.kind in (FrameKind.LOGIC_END, FrameKind.PROBE_END)
+        and frame.status is LogicStatus.CONTRADICTION
+        else None
+    )
     return FrameData(
         source=snapshot,
         values=tuple(
@@ -70,7 +64,15 @@ def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
         if deduction
         else "",
         contradiction=frame.contradiction or "",
-        region_labels=tuple(puzzle.region_labels[index] for index in region_indices),
+        blocked_unit=issue.blocked_unit if issue else "",
+        contradiction_context=issue.cells if issue else (),
+        region_labels=tuple(
+            puzzle.region_labels[ref.index]
+            for ref in deduction.evidence_units
+            if ref.kind is UnitKind.REGION
+        )
+        if deduction
+        else (),
     )
 
 
@@ -116,24 +118,36 @@ def editor_view(grid: Grid) -> BoardView:
     return BoardView(grid, cells, grid)
 
 
-def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
-    palette = _palette(grid)
-    placed = set(frame.deduction.placements) if frame.deduction else set()
-    removed = set(frame.deduction.exclusions) if frame.deduction else set()
+def frame_view(grid: Grid, frame: PlaybackFrame, data: FrameData) -> BoardView:
+    palette = region_palette(frame.snapshot.puzzle.region_labels)
+    placed = {cell for cell, _ in data.placements}
+    removed = {cell for cell, _ in data.eliminations}
+    finished = frame.kind is FrameKind.FINAL and frame.snapshot.is_solved()
     active = frame.active_assumption
+    focus = data.contradiction_context
+    if data.blocked_unit:
+        removed.update(focus)
+    elif frame.deduction and len(frame.deduction.evidence_units) == 1:
+        ref = frame.deduction.evidence_units[0]
+        puzzle = frame.snapshot.puzzle
+        focus = {
+            UnitKind.ROW: puzzle.rows,
+            UnitKind.COLUMN: puzzle.cols,
+            UnitKind.REGION: puzzle.regions,
+        }[ref.kind][ref.index]
 
     def cell_view(cell: Cell) -> CellView:
         r, c = cell
         status = frame.snapshot.status_grid[r][c]
         marks = ()
         if status is CellState.CAT:
-            color = ACCENT if cell in placed else PRIMARY_DARK
+            color = ACCENT if cell in placed else (30, 38, 68)
             marks = (
                 CellMark(
                     kind="cat", text="1", color=ORANGE if cell == active else color
                 ),
             )
-        elif status is CellState.EXCLUDED:
+        elif status is CellState.EXCLUDED and not finished:
             marks = (CellMark(kind="cross", color=RED if cell in removed else GRAY),)
         return CellView(
             background=palette[grid[r][c]],
@@ -144,11 +158,12 @@ def frame_view(grid: Grid, frame: PlaybackFrame) -> BoardView:
     cells = tuple(
         tuple(cell_view(cell) for cell in row) for row in frame.snapshot.puzzle.rows
     )
-    return BoardView(frame.snapshot, cells, grid)
+    return BoardView(frame.snapshot, cells, grid, focus, bool(data.blocked_unit))
 
 
-def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackDetails:
-    data = frame_data(grid, frame)
+def describe(
+    frame: PlaybackFrame, result: SolveResult, data: FrameData
+) -> PlaybackDetails:
     placed = tuple(f"{cell_name(cell)} = 고양이" for cell, _ in data.placements)
     excluded = tuple(f"{cell_name(cell)} = X" for cell, _ in data.eliminations)
     decision = (
@@ -156,8 +171,12 @@ def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackD
         if frame.assumption is not None
         else ""
     )
-    palette = _palette(grid) if data.region_labels else {}
-    return describe_frame(
+    palette = (
+        region_palette(frame.snapshot.puzzle.region_labels)
+        if data.region_labels
+        else {}
+    )
+    details = describe_frame(
         frame,
         result,
         data,
@@ -166,3 +185,25 @@ def describe(grid: Grid, frame: PlaybackFrame, result: SolveResult) -> PlaybackD
         effects=(("고양이 확정", placed), ("X 기입", excluded)),
         region_colors=tuple(palette[label] for label in data.region_labels),
     )
+    blocked = data.blocked_unit
+    if blocked:
+        reason = f"{blocked}에는 고양이가 한 마리 있어야 해요."
+        if frame.active_assumption is not None:
+            reason += (
+                f"\n따라서 {cell_name(frame.active_assumption)}에는 놓을 수 없어요."
+            )
+        return replace(
+            details,
+            headline=f"{blocked}에 자리가 없어요",
+            blocked_unit=blocked,
+            reason=reason,
+        )
+    if frame.kind is FrameKind.DEDUCTION:
+        if len(placed) == 1:
+            headline = f"{cell_name(data.placements[0][0])}에 고양이를 놓아요"
+        elif placed:
+            headline = f"고양이 {len(placed)}마리를 놓아요"
+        else:
+            headline = f"{len(excluded)}칸을 제외해요"
+        return replace(details, headline=headline)
+    return details

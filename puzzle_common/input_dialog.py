@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterable
 
 import pygame
@@ -7,27 +8,31 @@ import pygame
 from .board import draw_board
 from .clipboard import ClipboardError, copy_text, paste_text
 from .drafts import save_draft
-from .layout import GRID_START_Y, TOUCH_GAP, TOUCH_SIZE, get_board_layout
+from .layout import TOUCH_GAP, TOUCH_SIZE, get_board_layout
 from .puzzle import PuzzleDefinition
 from .runtime import browser_viewport, next_frame
-from .ui_components import Button, draw_panel
+from .ui_components import (
+    Button,
+    draw_coordinates,
+    draw_header,
+    draw_panel,
+    header_action,
+)
 from .ui_style import (
-    ACCENT,
     APP_BACKGROUND,
     BLACK,
-    BORDER,
-    GRAY,
-    LIGHT_GRAY,
-    PRIMARY_DARK,
-    RED,
-    SURFACE_HOVER,
-    SURFACE_SUBTLE,
+    CONTROL,
+    CORAL,
+    EDGE,
+    LILAC,
+    LIME,
+    MUTED,
     WHITE,
     configure_display,
     get_fonts,
     wrap_text,
 )
-from .view import Cell, Grid
+from .view import BoardView, Cell, Grid
 from .web_text_dialog import WebTextDialog, WebTextDialogError, is_web_runtime
 
 _KEYPAD = {getattr(pygame, f"K_KP{i}"): str(i) for i in range(10)}
@@ -47,7 +52,6 @@ class InputDialog:
         self,
         definition: PuzzleDefinition,
         initial_grid: object | None = None,
-        initial_error: str | None = None,
     ) -> None:
         self.definition = definition
         self.title = f"{definition.title} · 문제 입력"
@@ -66,11 +70,14 @@ class InputDialog:
         self.selected_cell: Cell | None = None
         self.selected_symbol = definition.empty
         self._symbol_active = False
+        self._symbol_page = 0
+        self._history: deque[Grid] = deque(maxlen=50)
         self._painting = False
+        self._drag_recorded = False
         self._paint_value = definition.empty
         self._finger: int | None = None
         self._web_text_dialog: WebTextDialog | None = None
-        self.validation_error = initial_error
+        self.validation_error: str | None = None
         self.notice_message = None
         self.running = True
         self.quit_requested = False
@@ -86,111 +93,102 @@ class InputDialog:
         if key == self._layout_key:
             return False
         layout = get_board_layout(self.board_size, viewport)
-        if layout.stacked:
-            inner_width = layout.panel_rect.width - 36
-            columns = max(1, (inner_width + TOUCH_GAP) // (TOUCH_SIZE + TOUCH_GAP))
-            symbol_rows = (len(self.definition.symbols) + columns) // columns
-            height = layout.panel_rect.height + 32 + TOUCH_SIZE + 9
-            height += symbol_rows * (TOUCH_SIZE + TOUCH_GAP)
-            layout = get_board_layout(self.board_size, viewport, panel_height=height)
         self.layout = layout
         self._layout_key = key
         self.cell_size = layout.cell_size
-        self.grid_width = layout.board_rect.width
-        self.grid_start_x, self.grid_start_y = layout.board_rect.topleft
-        self.dialog_width = layout.window_size[0]
-        self.panel_x = layout.panel_rect.x
-        self.panel_width = layout.panel_rect.width
-        self.panel_inner_x = self.panel_x + 18
-        self.panel_inner_width = self.panel_width - 36
+        self.panel_inner_x = layout.panel_rect.x + 18
+        self.panel_inner_width = layout.panel_rect.width - 36
         self.screen = configure_display(layout.window_size, self.title)
         self.fonts = get_fonts(number_size=layout.number_font_size)
         self._init_buttons()
         self._end_gesture()
         return True
 
-    def _button(
-        self, rect: pygame.Rect, label: str, *, primary: bool = False
-    ) -> Button:
-        if primary:
-            return Button(
-                rect, label, PRIMARY_DARK, self.fonts.button, text_color=WHITE
-            )
-        return Button(
-            rect,
-            label,
-            SURFACE_SUBTLE,
-            self.fonts.button,
-            text_color=PRIMARY_DARK,
-            hover_color=SURFACE_HOVER,
-            border_color=BORDER,
-        )
-
     def _init_buttons(self) -> None:
-        x = self.panel_inner_x
-        width = self.panel_inner_width
-        stacked = self.layout.stacked
-        h = self.button_height = TOUCH_SIZE if stacked else 40
-        gap = 9
-        y = self.layout.panel_rect.y + 42
-        w = (width - 2 * gap) // 3
+        x, width = self.panel_inner_x, self.panel_inner_width
+        top = self.layout.panel_rect.top
+        h, gap = TOUCH_SIZE, TOUCH_GAP
+
+        def button(left, y, w, label):
+            return Button.secondary(
+                pygame.Rect(left, y, w, h), label, self.fonts.button
+            )
+
+        self.select_button = header_action(self.screen, self.fonts, "퍼즐 선택")
+        self.page_buttons = []
+        symbols = self.definition.symbols
+        if len(symbols) > 9:
+            tab_width = 52
+            tab_gap = 4
+            tabs_left = x + width - (3 * tab_width + 2 * tab_gap)
+            for i in range(0, len(symbols), 9):
+                group = symbols[i : i + 9]
+                left = tabs_left + (i // 9) * (tab_width + tab_gap)
+                self.page_buttons.append(
+                    button(left, top + 12, tab_width, f"{group[0]}–{group[-1]}")
+                )
+        self._init_keypad()
+        self.undo_button = button(x, top + 178, 100, "되돌리기")
+        self.start_button = Button(
+            pygame.Rect(x + 108, top + 178, width - 108, h),
+            "풀이 시작",
+            LIME,
+            self.fonts.button,
+            text_color=BLACK,
+            icon="play",
+        )
         self.preset_buttons = []
+        w = (width - 2 * gap) // 3
         for i, name in enumerate(self.preset_names):
             row, col = divmod(i, 3)
-            rect = pygame.Rect(x + col * (w + gap), y + row * (h + gap), w, h)
-            self.preset_buttons.append(self._button(rect, name))
-        y += ((len(self.preset_names) + 2) // 3) * (h + gap) + gap
+            self.preset_buttons.append(
+                button(x + col * (w + gap), top + 326 + row * (h + gap), w, name)
+            )
 
-        self.size_field_rect = pygame.Rect(x + 52, y, 58, h)
-        right = self.size_field_rect.right + gap
+        y = top + 438
         self.size_buttons = []
-        self.symbol_buttons = []
-        self.editor_buttons = []
-        if stacked:
-            if self.definition.size_range[0] != self.definition.size_range[1]:
-                for delta, label in ((-1, "−"), (1, "+")):
-                    button = self._button(pygame.Rect(right, y, h, h), label)
-                    self.size_buttons.append((delta, button))
-                    self.editor_buttons.append(button)
-                    right += h + gap
-            y += h + gap
-            right = x
-        rect = pygame.Rect(right, y, x + width - right, h)
-        self.new_grid_button = self._button(rect, "빈 격자 만들기")
-        self.editor_buttons.append(self.new_grid_button)
-        y = rect.bottom + 18
-        if stacked:
-            self.symbol_heading_y = y
-            y += 28
-            columns = max(1, (width + TOUCH_GAP) // (TOUCH_SIZE + TOUCH_GAP))
-            w = (width - TOUCH_GAP * (columns - 1)) // columns
-            for i, value in enumerate(
-                (*self.definition.symbols, self.definition.empty)
-            ):
-                row, col = divmod(i, columns)
-                rect = pygame.Rect(
-                    x + col * (w + TOUCH_GAP), y + row * (h + TOUCH_GAP), w, h
-                )
-                label = "삭제" if value == self.definition.empty else str(value)
-                self.symbol_buttons.append((value, self._button(rect, label)))
-            y = self.symbol_buttons[-1][1].rect.bottom + 18
-
+        self.size_field_rect = pygame.Rect(0, 0, 0, 0)
+        low, high = self.definition.size_range
+        if low != high:
+            self.size_field_rect = pygame.Rect(x + 52, y, 48, h)
+            self.size_buttons = [
+                (-1, button(x, y, h, "−")),
+                (1, button(x + 108, y, h, "+")),
+            ]
+        self.new_grid_button = button(x + 160, y, width - 160, "빈 격자 만들기")
         w = (width - gap) // 2
-        copy_label, paste_label = (
+        copy, paste = (
             ("프롬프트 보기", "JSON 입력")
             if is_web_runtime()
             else ("프롬프트 복사", "JSON 붙여넣기")
         )
-        self.copy_prompt_button = self._button(pygame.Rect(x, y, w, h), copy_label)
-        self.paste_button = self._button(pygame.Rect(x + w + gap, y, w, h), paste_label)
-        y += h + 18
-        self.start_button = self._button(
-            pygame.Rect(x, y, w, h + 6), "풀이 시작", primary=True
+        self.copy_prompt_button = Button.secondary(
+            pygame.Rect(x, top + 498, w, h), copy, self.fonts.caption
         )
-        self.select_button = self._button(
-            pygame.Rect(x + w + gap, y, w, h + 6), "퍼즐 선택"
+        self.paste_button = Button.secondary(
+            pygame.Rect(x + w + gap, top + 498, w, h), paste, self.fonts.caption
         )
-        self.instructions_bottom = self.start_button.rect.bottom + 104
+
+    def _init_keypad(self) -> None:
+        start = self._symbol_page * 9
+        symbols = self.definition.symbols[start : start + 9]
+        self.symbol_buttons = []
+        w = (self.panel_inner_width - 4 * TOUCH_GAP) // 5
+        for i, value in enumerate((*symbols, self.definition.empty)):
+            erase = value == self.definition.empty
+            row, col = divmod(9 if erase else i, 5)
+            rect = pygame.Rect(
+                self.panel_inner_x + col * (w + TOUCH_GAP),
+                self.layout.panel_rect.top + 66 + row * (TOUCH_SIZE + TOUCH_GAP),
+                w,
+                TOUCH_SIZE,
+            )
+            button = Button.secondary(
+                rect,
+                "삭제" if erase else str(value),
+                self.fonts.button if erase else self.fonts.heading,
+            )
+            self.symbol_buttons.append((value, button))
 
     def _show_error(self, message: str) -> None:
         self.validation_error = message
@@ -198,104 +196,138 @@ class InputDialog:
 
     def draw(self) -> None:
         self.screen.fill(APP_BACKGROUND)
-        title = self.fonts.title.render(self.title, True, PRIMARY_DARK)
-        self.screen.blit(
-            title, title.get_rect(center=(self.dialog_width // 2, GRID_START_Y // 2))
+        draw_header(
+            self.screen,
+            self.fonts,
+            self.definition.title,
+            "문제 입력",
+            self.select_button,
         )
-        pygame.draw.rect(
-            self.screen, LIGHT_GRAY, self.layout.board_rect.move(0, 4), border_radius=14
-        )
-        draw_board(
+        view = self.definition.editor_view(self.draft)
+        draw_board(self.screen, self.layout, view, self.fonts, self.selected_cell)
+        draw_coordinates(
             self.screen,
             self.layout,
-            self.definition.editor_view(self.draft),
             self.fonts,
-            self.selected_cell,
+            self.selected_cell or (None, None),
+            LILAC,
         )
-        self._draw_panel()
+        self._draw_panel(view)
         pygame.display.flip()
 
-    def _draw_panel(self) -> None:
+    def _draw_panel(self, view: BoardView | None = None) -> None:
+        if not self.layout.stacked:
+            keys = "A–Z" if self.page_buttons else "1–9"
+            hint = self.fonts.info.render(
+                f"{keys} 입력     0 삭제     Tab 이동     Ctrl+Z 되돌리기     Enter 풀이",
+                True,
+                MUTED,
+            )
+            self.screen.blit(
+                hint,
+                hint.get_rect(
+                    midtop=(
+                        self.layout.board_rect.centerx,
+                        self.layout.board_rect.bottom + 22,
+                    )
+                ),
+            )
         screen, fonts = self.screen, self.fonts
         panel = self.layout.panel_rect
         x, width = self.panel_inner_x, self.panel_inner_width
-        draw_panel(screen, panel)
-        screen.blit(fonts.heading.render("예제 문제", True, BLACK), (x, panel.top + 14))
-        progress = fonts.info.render(self.progress_text, True, GRAY)
-        screen.blit(progress, progress.get_rect(topright=(x + width, panel.top + 19)))
-        field = self.size_field_rect
-        label = fonts.info.render("크기 N", True, BLACK)
-        screen.blit(label, label.get_rect(midleft=(x, field.centery)))
-        pygame.draw.rect(
+        draw_panel(screen, pygame.Rect(panel.left, panel.top, panel.width, 275))
+        draw_panel(
             screen,
-            WHITE if self.size_focused else SURFACE_SUBTLE,
-            field,
-            border_radius=8,
+            pygame.Rect(panel.left, panel.top + 287, panel.width, panel.height - 287),
         )
-        pygame.draw.rect(
-            screen,
-            ACCENT if self.size_focused else BORDER,
-            field,
-            2 if self.size_focused else 1,
-            border_radius=8,
-        )
-        low, high = self.definition.size_range
-        value = (
-            fonts.info.render(f"{low} 고정", True, GRAY)
-            if low == high
-            else fonts.heading.render(self.size_text, True, BLACK)
-        )
-        screen.blit(value, value.get_rect(center=field.center))
-        for button in (
-            *self.preset_buttons,
-            *self.editor_buttons,
-            self.copy_prompt_button,
-            self.paste_button,
-            self.start_button,
-            self.select_button,
-        ):
-            button.draw(screen)
-        if self.symbol_buttons:
-            label = fonts.info.render("입력할 값 · 선택 후 칸을 터치하세요", True, GRAY)
-            screen.blit(label, (x, self.symbol_heading_y))
-            for symbol, button in self.symbol_buttons:
-                button.draw(screen)
-                if self._symbol_active and symbol == self.selected_symbol:
-                    pygame.draw.rect(screen, ACCENT, button.rect, 3, border_radius=10)
+        top = panel.top
+        heading = "영역 입력" if self.page_buttons else "숫자 입력"
+        screen.blit(fonts.heading.render(heading, True, WHITE), (x, top + 12))
+        screen.blit(fonts.info.render(self.progress_text, True, MUTED), (x, top + 37))
+        for i, button in enumerate(self.page_buttons):
+            button.draw(screen, selected=self._symbol_page == i, quiet=True)
+        swatches = {}
+        if self.page_buttons:
+            if view is None:
+                view = self.definition.editor_view(self.draft)
+            swatches = {
+                cell.marks[0].text: cell.background
+                for row in view.cells
+                for cell in row
+                if cell.marks
+            }
+        for symbol, button in self.symbol_buttons:
+            selected = self._symbol_active and self.selected_symbol == symbol
+            button.draw(screen, selected=selected, swatch=swatches.get(symbol))
+        self.undo_button.enabled = bool(self._history)
+        self.undo_button.draw(screen)
+        self.start_button.draw(screen)
 
-        y = self.start_button.rect.bottom + 14
-        pygame.draw.line(screen, LIGHT_GRAY, (x, y), (x + width, y))
-        y += 10
-        symbols = self.definition.symbols
-        instructions = (
-            f"{symbols[0]}~{symbols[-1]} 입력 · 0/Delete/Backspace 삭제",
-            "화살표/Tab 이동 · 채운 칸에서 드래그",
-            "JSON 입력 창에 직접 붙여넣기"
-            if is_web_runtime()
-            else "JSON 버튼 또는 Ctrl+V로 붙여넣기",
-            "Enter 시작 · Esc 퍼즐 선택",
+        hint = (
+            "같은 영역은 같은 글자로 채우세요."
+            if self.page_buttons
+            else "빈칸을 누른 뒤 숫자를 선택하세요."
         )
-        for line in instructions:
-            for part in wrap_text("• " + line, fonts.info, width):
-                screen.blit(fonts.info.render(part, True, GRAY), (x, y))
-                y += 20
-        self.instructions_bottom = y
-        message = self.validation_error or self.notice_message
-        if message:
-            y += 5
-            color = RED if self.validation_error else ACCENT
-            for line in wrap_text(message, fonts.info, width):
-                if y + fonts.info.get_linesize() > panel.bottom - 10:
-                    break
-                screen.blit(fonts.info.render(line, True, color), (x, y))
-                y += 20
+        if not self._history and not any(
+            value != self.definition.empty for row in self.draft for value in row
+        ):
+            hint += "\n아래 예제로도 시작할 수 있어요."
+        if self._symbol_active:
+            name = (
+                "삭제"
+                if self.selected_symbol == self.definition.empty
+                else str(self.selected_symbol)
+            )
+            hint = f"{name} 선택 중  ·  칸을 누르거나 드래그하세요."
+        elif self.selected_cell is not None:
+            row, col = self.selected_cell
+            hint = f"{row + 1}행 {col + 1}열  ·  넣을 값을 선택하세요."
+        message = self.validation_error or self.notice_message or hint
+        color = (
+            CORAL if self.validation_error else LILAC if self.notice_message else MUTED
+        )
+        lines = wrap_text(message, fonts.info, width)
+        line_height = 16 if len(lines) >= 3 else 18
+        start = top + 249 - (min(len(lines), 3) * line_height) // 2
+        for i, line in enumerate(lines[:3]):
+            screen.blit(
+                fonts.info.render(line, True, color), (x, start + i * line_height)
+            )
+        screen.blit(fonts.heading.render("예제 문제", True, WHITE), (x, top + 296))
+        for name, button in zip(self.preset_names, self.preset_buttons, strict=True):
+            button.draw(screen, selected=self.draft == self.definition.presets[name])
+        if self.size_buttons:
+            for _, button in self.size_buttons:
+                button.draw(screen)
+            field = self.size_field_rect
+            pygame.draw.rect(screen, CONTROL, field, border_radius=8)
+            pygame.draw.rect(
+                screen,
+                LIME if self.size_focused else EDGE,
+                field,
+                2 if self.size_focused else 1,
+                border_radius=8,
+            )
+            value = fonts.heading.render(self.size_text, True, WHITE)
+            screen.blit(value, value.get_rect(center=field.center))
+        else:
+            label = fonts.body.render("9 × 9 스도쿠", True, MUTED)
+            screen.blit(
+                label, label.get_rect(midleft=(x, self.new_grid_button.rect.centery))
+            )
+        self.new_grid_button.draw(screen)
+        pygame.draw.line(screen, EDGE, (x, top + 490), (x + width, top + 490))
+        self.copy_prompt_button.draw(screen, quiet=True)
+        self.paste_button.draw(screen, quiet=True)
 
     @property
     def progress_text(self) -> str:
         count = sum(
             value != self.definition.empty for row in self.draft for value in row
         )
-        return f"입력 {count}/{self.board_size**2}"
+        if self.definition.key == "sudoku":
+            return f"입력한 숫자 {count}개"
+        return f"{self.board_size}×{self.board_size} · {count}/{self.board_size**2}칸"
 
     def _end_gesture(self) -> None:
         self._painting = False
@@ -303,6 +335,7 @@ class InputDialog:
 
     def _press(self, pos: tuple[int, int]) -> Grid | None:
         self._painting = False
+        self._drag_recorded = False
         low, high = self.definition.size_range
         self.size_focused = low != high and self.size_field_rect.collidepoint(pos)
         if self.size_focused:
@@ -310,14 +343,15 @@ class InputDialog:
             return None
         cell = self.layout.cell_at(pos)
         if cell is not None:
+            self.notice_message = None
             self.selected_cell = cell
             row, col = cell
             value = self.draft[row][col]
-            if self._symbol_active and self.layout.stacked:
+            if self._symbol_active:
                 value = self.selected_symbol
                 self._set_cell(cell, value)
             self._paint_value = value
-            self._painting = value != self.definition.empty
+            self._painting = self._symbol_active or value != self.definition.empty
             return None
         for i, button in enumerate(self.preset_buttons):
             if button.is_clicked(pos):
@@ -331,12 +365,31 @@ class InputDialog:
                     size = self.board_size
                 self.size_text = str(max(low, min(high, size + delta)))
                 self._replace_size_text = False
+                self.notice_message = "빈 격자 만들기를 누르면 크기가 바뀝니다."
+                return None
+        for page, button in enumerate(self.page_buttons):
+            if button.is_clicked(pos):
+                if self._symbol_active:
+                    self.selected_cell = None
+                self._symbol_page = page
+                self._symbol_active = False
+                self._init_keypad()
                 return None
         for symbol, button in self.symbol_buttons:
             if button.is_clicked(pos):
-                self.selected_symbol = symbol
-                self._symbol_active = True
+                if self.selected_cell is not None and not self._symbol_active:
+                    self._set_cell(self.selected_cell, symbol)
+                else:
+                    self._symbol_active = not (
+                        self._symbol_active and self.selected_symbol == symbol
+                    )
+                    self.selected_symbol = symbol
+                self.selected_cell = None
+                self.notice_message = None
                 return None
+        if self.undo_button.is_clicked(pos):
+            self._undo()
+            return None
         if self.new_grid_button.is_clicked(pos):
             self._apply_size()
         elif self.copy_prompt_button.is_clicked(pos):
@@ -354,7 +407,7 @@ class InputDialog:
             cell = self.layout.cell_at(pos)
             if cell is not None:
                 self.selected_cell = cell
-                self._set_cell(cell, self._paint_value)
+                self._set_cell(cell, self._paint_value, drag=True)
 
     def _handle_events(self, events: Iterable[pygame.event.Event]) -> Grid | None:
         events = tuple(events)
@@ -414,6 +467,12 @@ class InputDialog:
         if mod & (pygame.KMOD_CTRL | pygame.KMOD_GUI | pygame.KMOD_ALT):
             if key == pygame.K_v and not mod & pygame.KMOD_ALT:
                 self._handle_json_action()
+            elif (
+                key == pygame.K_z
+                and not mod & pygame.KMOD_ALT
+                and not self.size_focused
+            ):
+                self._undo()
             return None
         if key == pygame.K_ESCAPE:
             self.running = False
@@ -441,6 +500,7 @@ class InputDialog:
             return None
         if key in self.start_keys:
             return self._handle_start()
+        self._symbol_active = False
         n = self.board_size
         if key in _ARROWS or key == pygame.K_TAB:
             if self.selected_cell is None:
@@ -467,18 +527,30 @@ class InputDialog:
                         break
         return None
 
-    def _set_cell(self, cell: Cell, value: int | str | None) -> None:
+    def _undo(self) -> None:
+        if self._history:
+            self._replace_grid(self._history.pop(), remember=False)
+            self.notice_message = "마지막 변경을 되돌렸습니다."
+
+    def _set_cell(
+        self, cell: Cell, value: int | str | None, *, drag: bool = False
+    ) -> None:
         r, c = cell
         row = self.draft[r]
         if row[c] == value:
             return
+        if not drag or not self._drag_recorded:
+            self._history.append(self.draft)
+            self._drag_recorded = True
         changed = row[:c] + (value,) + row[c + 1 :]
         self.draft = self.draft[:r] + (changed,) + self.draft[r + 1 :]
         self.validation_error = self.notice_message = None
         save_draft(self.definition, self.draft)
 
-    def _replace_grid(self, grid: Grid) -> None:
+    def _replace_grid(self, grid: Grid, *, remember: bool = True) -> None:
         changed = grid != self.draft
+        if changed and remember:
+            self._history.append(self.draft)
         self.draft = grid
         self.board_size = len(grid)
         self.size_text = str(self.board_size)
@@ -521,7 +593,7 @@ class InputDialog:
             self._open_web_dialog(
                 lambda: WebTextDialog(
                     title="이미지 전사 프롬프트",
-                    description="아래 텍스트를 선택한 뒤 브라우저의 시스템 복사를 사용하세요.",
+                    description="프롬프트를 복사해 퍼즐 이미지와 함께 AI에 보내세요. 받은 답은 JSON 입력에서 불러올 수 있어요.",
                     text=self.prompt,
                     editable=False,
                 )
@@ -598,11 +670,13 @@ class InputDialog:
                 self._show_error(str(error))
 
     def _handle_start(self) -> Grid:
+        self._end_gesture()
         self.validation_error = self.notice_message = None
         self.running = False
         return self.draft
 
     async def run(self) -> Grid | None:
+        self.running = True
         clock = pygame.time.Clock()
         try:
             self.draw()

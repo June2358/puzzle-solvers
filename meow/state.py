@@ -24,6 +24,13 @@ class CellState(StrEnum):
 type StatusGrid = tuple[tuple[CellState, ...], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class Contradiction:
+    message: str
+    blocked_unit: str = ""
+    cells: Unit = ()
+
+
 class InvalidStateTransitionError(ValueError):
     """Raised when a requested state change contradicts current knowledge."""
 
@@ -115,15 +122,19 @@ class LogicSnapshot:
                 yield index, unit, candidates
 
     def has_contradiction(self) -> bool:
-        return self.contradiction_message() is not None
+        return self.contradiction() is not None
 
     def contradiction_message(self) -> str | None:
+        issue = self.contradiction()
+        return issue.message if issue else None
+
+    def contradiction(self) -> Contradiction | None:
         """Report conflicts, empty units, or impossible region-to-line matching."""
 
         cats = self.cats
         for first, second in combinations(sorted(cats), 2):
             if second in self.puzzle.conflicts[first]:
-                return (
+                return Contradiction(
                     f"{cell_name(first)}과 {cell_name(second)}의 고양이가 충돌합니다."
                 )
 
@@ -135,11 +146,19 @@ class LogicSnapshot:
         pending_single = False
         active_regions = []
         for name, units in named_groups:
-            for index, _, candidates in self.open_units(units):
+            for index, cells, candidates in self.open_units(units):
                 if not candidates:
                     if name == "색상 영역":
-                        return "표시된 색상 영역에 고양이를 놓을 칸이 없습니다."
-                    return f"{name} {index + 1}에 가능한 칸이 없습니다."
+                        return Contradiction(
+                            "표시된 색상 영역에 고양이를 놓을 칸이 없습니다.",
+                            name,
+                            cells,
+                        )
+                    return Contradiction(
+                        f"{name} {index + 1}에 가능한 칸이 없습니다.",
+                        f"{index + 1}{name}",
+                        cells,
+                    )
                 pending_single |= len(candidates) == 1
                 if name == "색상 영역":
                     active_regions.append(candidates)
@@ -158,7 +177,7 @@ class LogicSnapshot:
                 for region in active_regions
             )
             if not has_distinct_representatives(domains):
-                return (
+                return Contradiction(
                     f"남은 색상 영역의 고양이들을 서로 다른 {name}에 놓을 수 없습니다."
                 )
         return None

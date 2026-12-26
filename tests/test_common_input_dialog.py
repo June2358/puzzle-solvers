@@ -391,3 +391,52 @@ def test_panel_information_uses_info_font_instead_of_board_candidates(dialog):
     dialog._draw_panel()
     assert "입력을 확인하세요." in rendered
     assert any("Tab" in text for text in rendered)
+
+
+@pytest.mark.parametrize("viewport", [(360, 720), (390, 844), (1024, 768)])
+def test_keypad_is_reachable_and_supports_both_input_orders(
+    dialog, monkeypatch, viewport
+):
+    monkeypatch.setattr("puzzle_common.input_dialog.browser_viewport", lambda: viewport)
+    dialog._refresh_layout()
+    assert dialog.start_button.rect.bottom <= viewport[1]
+    assert dialog.select_button.rect.bottom <= dialog.layout.board_rect.top
+    seen = set()
+    for page in dialog.page_buttons or [None]:
+        if page:
+            dialog._press(page.rect.center)
+        for value, button in dialog.symbol_buttons:
+            assert min(button.rect.size) >= 44
+            assert button.rect.bottom < dialog.start_button.rect.top
+            assert dialog.layout.panel_rect.contains(button.rect)
+            seen.add(value)
+    assert seen == {*dialog.definition.symbols, dialog.definition.empty}
+    symbol, button = dialog.symbol_buttons[0]
+    cell = dialog.layout.cell_rect((0, 0)).center
+    dialog._press(cell)
+    dialog._press(button.rect.center)
+    assert dialog.draft[0][0] == symbol
+    dialog._press(dialog.symbol_buttons[-1][1].rect.center)
+    dialog._press(cell)
+    assert dialog.draft[0][0] == dialog.definition.empty
+
+
+def test_undo_groups_a_drag_and_restores_grids_of_different_sizes(dialog):
+    before = dialog.draft
+    symbol, button = dialog.symbol_buttons[0]
+    dialog._press(button.rect.center)
+    dialog._press(dialog.layout.cell_rect((0, 0)).center)
+    for col in (1, 2):
+        dialog._drag(dialog.layout.cell_rect((0, col)).center)
+    dialog._end_gesture()
+    assert dialog.draft[0][:3] == (symbol,) * 3
+    dialog._handle_events([key(pygame.K_z, mod=pygame.KMOD_CTRL)])
+    assert dialog.draft == before
+    dialog._load_preset(0)
+    assert dialog.draft != before
+    dialog.draw()
+    dialog._press(dialog.undo_button.rect.center)
+    assert dialog.draft == before
+    assert dialog.layout.board_rect.width == len(before) * dialog.cell_size
+    dialog.draw()
+    assert not dialog.undo_button.enabled

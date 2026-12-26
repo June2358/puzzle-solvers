@@ -82,7 +82,7 @@ class WebTextDialog:
         overlay.id = _OVERLAY_ID
         overlay.dataset.action = ""
         overlay.style.cssText = (
-            "position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.72);"
+            "position:fixed;inset:0;z-index:10000;background:rgba(7,10,21,.8);backdrop-filter:blur(6px);"
             "box-sizing:border-box;display:flex;align-items:center;"
             "justify-content:center;overflow:auto;"
             "padding:max(16px,env(safe-area-inset-top)) "
@@ -96,40 +96,50 @@ class WebTextDialog:
         card.setAttribute("aria-modal", "true")
         card.setAttribute("aria-labelledby", "puzzle-text-dialog-title")
         card.style.cssText = (
-            "box-sizing:border-box;width:min(640px,100%);max-height:calc(100vh - 32px);"
-            "max-height:calc(100dvh - 32px);overflow:auto;background:#fff;"
-            "border-radius:14px;padding:clamp(16px,4vw,24px);"
-            "box-shadow:0 24px 64px rgba(0,0,0,.35);display:grid;gap:12px;"
+            "box-sizing:border-box;width:min(600px,100%);min-width:0;max-height:calc(100vh - 32px);"
+            "max-height:calc(100dvh - 32px);overflow:auto;background:#1d2233;color-scheme:dark;"
+            "border:1px solid #454f68;border-radius:20px;padding:clamp(18px,4vw,28px);"
+            "box-shadow:0 24px 64px rgba(0,0,0,.35);display:grid;grid-template-columns:minmax(0,1fr);gap:16px;word-break:keep-all;"
         )
 
         heading = self._document.createElement("h2")
         heading.id = "puzzle-text-dialog-title"
         heading.textContent = title
         heading.style.cssText = (
-            "margin:0;color:#172554;font:700 22px/1.3 system-ui,sans-serif;"
+            "margin:0;color:#fff;font:700 22px/1.3 system-ui,sans-serif;"
         )
         card.appendChild(heading)
 
         help_text = self._document.createElement("p")
+        help_text.id = "puzzle-text-dialog-help"
         help_text.textContent = description
         help_text.style.cssText = (
-            "margin:0;color:#475569;font:16px/1.5 system-ui,sans-serif;"
+            "margin:0;color:#b6c1d7;font:16px/1.5 system-ui,sans-serif;"
         )
         card.appendChild(help_text)
 
         textarea = self._document.createElement("textarea")
         self._textarea = textarea
         textarea.id = _TEXTAREA_ID
-        textarea.rows = 12
+        textarea.rows = 10 if not editable else 7
+        textarea.setAttribute(
+            "aria-describedby", f"puzzle-text-dialog-help {_ERROR_ID}"
+        )
+        if editable:
+            textarea.setAttribute("placeholder", "여기에 퍼즐 JSON을 붙여넣으세요.")
+            textarea.setAttribute(
+                "oninput",
+                f"this.removeAttribute('aria-invalid');document.getElementById('{_ERROR_ID}').hidden=true",
+            )
         textarea.value = text
         textarea.autocapitalize = "off"
         textarea.autocomplete = "off"
         textarea.spellcheck = False
         textarea.setAttribute("aria-labelledby", "puzzle-text-dialog-title")
         textarea.style.cssText = (
-            "box-sizing:border-box;width:100%;min-height:min(46vh,360px);"
-            "max-height:55vh;border:1px solid #94a3b8;border-radius:9px;"
-            "padding:12px;color:#0f172a;background:#fff;resize:vertical;"
+            "box-sizing:border-box;width:100%;min-height:min(32dvh,260px);"
+            "max-height:45dvh;border:1px solid #454f68;border-radius:12px;"
+            "padding:16px;color:#f1f3ff;background:#111420;caret-color:#c5f870;resize:vertical;"
             "font:16px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
             "overscroll-behavior:contain;"
         )
@@ -144,9 +154,7 @@ class WebTextDialog:
         error.textContent = ""
         error.hidden = True
         error.setAttribute("role", "alert")
-        error.style.cssText = (
-            "margin:0;color:#b91c1c;font:600 15px/1.45 system-ui,sans-serif;"
-        )
+        error.style.cssText = "margin:0;background:#3e2634;border-radius:8px;padding:10px;color:#ffbdb5;font:600 15px/1.45 system-ui,sans-serif;"
         card.appendChild(error)
 
         controls = self._document.createElement("div")
@@ -156,6 +164,8 @@ class WebTextDialog:
         controls.appendChild(self._button("닫기" if not editable else "취소", "cancel"))
         if editable:
             controls.appendChild(self._button("불러오기", "submit", primary=True))
+        else:
+            controls.appendChild(self._button("복사하기", "copy", primary=True))
         card.appendChild(controls)
 
         overlay.appendChild(card)
@@ -167,23 +177,27 @@ class WebTextDialog:
         textarea.focus()
         if not editable:
             textarea.select()
+            textarea.scrollTop = 0
 
     def _button(self, label: str, action: str, *, primary: bool = False):  # noqa: ANN202
         button = self._document.createElement("button")
         button.type = "button"
         button.dataset.action = action
         button.textContent = label
-        background = "#1e3a8a" if primary else "#f8fafc"
-        color = "#fff" if primary else "#172554"
+        background = "#c5f870" if primary else "#2c3348"
+        color = "#111420" if primary else "#fff"
         button.style.cssText = (
             "box-sizing:border-box;flex:1 1 120px;min-width:112px;min-height:48px;"
-            f"border:1px solid #94a3b8;border-radius:9px;background:{background};"
+            f"border:1px solid #454f68;border-radius:9px;background:{background};"
             f"color:{color};font:600 16px system-ui,sans-serif;touch-action:manipulation;"
         )
-        button.setAttribute(
-            "onclick",
-            f"document.getElementById('{_OVERLAY_ID}').dataset.action='{action}'",
-        )
+        if action != "copy":
+            button.setAttribute(
+                "onclick",
+                f"document.getElementById('{_OVERLAY_ID}').dataset.action='{action}'",
+            )
+        else:
+            button.setAttribute("aria-live", "polite")
         self._focusable.append(button)
         return button
 
@@ -208,6 +222,8 @@ class WebTextDialog:
             self._focusable[(index + step) % len(self._focusable)].focus()
         elif key == "Escape":
             self._overlay.dataset.action = "cancel"
+        elif event.target.dataset.action == "copy":
+            event.target.click()
         else:
             self._overlay.dataset.action = event.target.dataset.action
 
@@ -244,6 +260,7 @@ class WebTextDialog:
         try:
             self._error.textContent = message
             self._error.hidden = False
+            self._textarea.setAttribute("aria-invalid", "true")
             self._textarea.focus()
         except Exception as exc:
             raise WebTextDialogError(

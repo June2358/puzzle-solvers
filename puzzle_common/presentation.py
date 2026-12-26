@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from .engine import LogicRun, LogicStatus, SolveResult
-from .ui_style import ACCENT, ORANGE, Color
+from .ui_style import Color
 from .view import EffectGroups, FrameData, PlaybackDetails
 
 
@@ -34,6 +34,7 @@ class PlaybackFrame[Snapshot, Deduction, Decision, Witness]:
     contradiction: Witness | None = None
     candidates: tuple[Decision, ...] = ()
     probe_index: int = 0
+    before: Snapshot | None = None
 
     @property
     def active_assumption(self) -> Decision | None:
@@ -55,6 +56,7 @@ def _deduction_frames[Snapshot, Deduction, Decision, Witness](
         yield PlaybackFrame(
             kind=FrameKind.REFUTATION if refutation else FrameKind.DEDUCTION,
             snapshot=step.after,
+            before=step.before,
             deduction=step.deduction,
             assumption=refuted_assumption if refutation else assumption,
         )
@@ -153,12 +155,16 @@ def describe_frame(
     region_colors: tuple[Color, ...] = (),
 ) -> PlaybackDetails:
     """Add the shared playback narrative to a puzzle's explanation."""
+    headline = ""
     if frame.deduction is not None:
+        if frame.kind is FrameKind.REFUTATION:
+            headline = "가정한 후보를 제외해요"
         title = "귀류 결론" if frame.kind is FrameKind.REFUTATION else "논리 기법"
         reason = data.reason or data.technique
     elif frame.kind is FrameKind.START:
         title, reason = "초기 상태", "입력한 문제에서 논리 풀이를 시작합니다."
     elif frame.kind is FrameKind.PROBING_SELECT:
+        headline = "가정할 후보를 골라요" if frame.candidates else "탐색으로 넘어가요"
         title = "가정 후보 선택"
         reason = (
             f"{probe_description} 대상 {len(frame.candidates)}개를 순서대로 살펴봅니다."
@@ -166,14 +172,19 @@ def describe_frame(
             else "실행할 가정 후보가 없어 탐색으로 넘어갑니다."
         )
     elif frame.kind is FrameKind.PROBE_START:
+        headline = "한 가지를 가정해요"
         title, reason = (
             "한 단계 가정",
-            f"{decision}로 두고 추가 가정 없이 기존 논리를 적용합니다.",
+            "주황색으로 표시한 칸이 맞다고 가정해요. 다른 가정을 더하지 않고 규칙만 적용해 모순이 생기는지 살펴봐요.",
         )
     elif frame.kind is FrameKind.RESTORE:
-        title, reason = (
-            "원래 상태 복원",
-            f"{decision} 가정을 마치고 원래 상태로 돌아갑니다.",
+        headline = "가정 전으로 돌아가요"
+        title = "원래 상태 복원"
+        reason = f"{decision} 가정을 마치고 원래 상태로 돌아갑니다. "
+        reason += (
+            "모순이 생겼으니 이 후보를 제외할 수 있어요."
+            if frame.status is LogicStatus.CONTRADICTION
+            else "아직 틀렸다는 근거가 없어 이 후보는 남겨 둬요."
         )
     elif frame.kind in (FrameKind.LOGIC_END, FrameKind.PROBE_END):
         if frame.status is LogicStatus.CONTRADICTION:
@@ -181,11 +192,18 @@ def describe_frame(
         elif frame.status is LogicStatus.SOLVED:
             title, reason = "논리 완료", "추가 가정 없이 해 하나를 완성했습니다."
         else:
-            title, reason = "논리 정체", "현재 논리 기법으로 더 진행할 수 없습니다."
+            title = "논리 정체"
+            headline = "아직 결론을 낼 수 없어요"
+            reason = (
+                "모순은 없지만 풀이도 끝나지 않았어요. 이 가정만으로는 정답인지 알 수 없어요."
+                if frame.kind is FrameKind.PROBE_END
+                else "지금 적용할 수 있는 추론을 모두 마쳤어요. 남은 후보를 하나씩 가정할 수 있는지 살펴봐요."
+            )
     elif frame.kind is FrameKind.SEARCH:
+        headline = "남은 경우를 탐색해요"
         title, reason = (
             "백트래킹 전환",
-            "한 단계 가정으로 결론을 내지 못해 현재 상태에서 탐색합니다.",
+            "한 단계 가정만으로는 해결되지 않았어요. 후보를 하나씩 넣어 보고, 모순이 생기면 되돌아가 다른 후보를 시도해요.\n\n다음 단계에서 탐색 결과를 보여 줘요.",
         )
     elif result.outcome.value == "unsolvable":
         title, reason = "해 없음", "현재 입력으로 가능한 해가 없습니다."
@@ -196,9 +214,6 @@ def describe_frame(
             if result.outcome.value == "multiple"
             else "유일한 해를 확인했습니다."
         )
-    annotations = [(data.technique, ACCENT)] if data.technique else []
-    if frame.active_assumption is not None:
-        annotations.append(("한 단계 가정 중", ORANGE))
     counted_effects = []
     for label, items in effects:
         if items:
@@ -206,9 +221,10 @@ def describe_frame(
             counted_effects.append((f"{label} · {len(unique_items)}", unique_items))
     return PlaybackDetails(
         title=title,
+        headline=headline,
         reason=reason or title,
         effects=tuple(counted_effects),
-        annotations=tuple(annotations),
+        technique=data.technique,
         assumption=decision if frame.active_assumption is not None else "",
         region_colors=region_colors,
     )

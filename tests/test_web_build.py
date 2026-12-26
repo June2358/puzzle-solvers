@@ -1,5 +1,4 @@
 import shutil
-import tomllib
 from zipfile import ZipFile
 
 import pytest
@@ -67,7 +66,7 @@ def test_build_publishes_one_pyscript_bundle_with_compatibility_redirects(
     project = _configure_fake_project(monkeypatch, tmp_path)
     web = project / "build/web"
     web.mkdir(parents=True)
-    (web / "stale.txt").write_text("stale")
+    (web / "pyscript.toml").write_text("stale")
     cache = project / "meow/__pycache__"
     cache.mkdir()
     (cache / "module.pyc").write_bytes(b"cache")
@@ -79,7 +78,6 @@ def test_build_publishes_one_pyscript_bundle_with_compatibility_redirects(
         path.relative_to(web).as_posix() for path in web.rglob("*") if path.is_file()
     } == {
         "index.html",
-        "pyscript.toml",
         "runtime.zip",
         "meow/index.html",
         "sudoku/index.html",
@@ -93,12 +91,18 @@ def test_build_publishes_one_pyscript_bundle_with_compatibility_redirects(
         assert "main.py" in names
         assert not any("__pycache__" in name or "secret.txt" in name for name in names)
         assert all(not name.startswith("/") and "\\" not in name for name in names)
-    config = tomllib.loads((web / "pyscript.toml").read_text(encoding="utf-8"))
-    assert config["files"] == {"./runtime.zip": "./*"}
     html = (web / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="preload" href="./runtime.zip" as="fetch" crossorigin>' in html
+    assert 'id="loading" role="status"' in html
+    assert html.index('document.getElementById("loading").remove()') < html.index(
+        "await run_app()"
+    )
     assert "https://pyscript.net/releases/2026.7.3/core.js" in html
-    assert 'id="canvas"' in html and 'type="py-game"' in html
-    assert 'config="pyscript.toml"' in html and "await run_app()" in html
+    assert 'id="canvas"' in html
+    assert (
+        """<script type="py-game" config='{"files":{"./runtime.zip":"./*"}}'>""" in html
+    )
+    assert "pyscript.toml" not in html
     for key in ("meow", "sudoku"):
         redirect = (web / key / "index.html").read_text(encoding="utf-8")
         assert f"url=../?puzzle={key}" in redirect
