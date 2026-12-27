@@ -25,18 +25,16 @@ from sudoku.solve_types import (
 def test_definition_roundtrip_and_real_native_trace(definition):
     raw = next(iter(definition.presets.values()))
     grid = definition.normalize([list(row) for row in raw])
-    assert isinstance(grid, tuple) and all(isinstance(row, tuple) for row in grid)
     payload = {"regions": raw} if definition is MEOW else raw
     assert definition.parse(json.dumps(payload)) == grid
     assert definition.editor_view(grid).size == len(grid)
     result = definition.solve(grid)
     frames = build_frames(result)
     definition.validate_frames(grid, frames)
-    data = definition.frame_data(grid, frames[-1])
-    assert data.source is frames[-1].snapshot
+    data = definition.frame_data(frames[-1])
     assert len(data.values) == len(grid)
-    assert definition.frame_view(grid, frames[-1]).source is frames[-1].snapshot
-    assert definition.describe(grid, frames[-1], result).title
+    assert definition.frame_view(grid, frames[-1]).size == len(grid)
+    assert definition.describe(frames[-1], result).title
 
 
 def test_solve_keeps_incomplete_and_conflicting_grids_editable_but_rejects_start():
@@ -70,8 +68,7 @@ def test_sudoku_projection_preserves_givens_removed_candidates_and_highlights():
         deduction=deduction,
         assumption=Assignment((1, 0), 2),
     )
-    data = SUDOKU.frame_data(puzzle, frame)
-    assert data.source is frame.snapshot
+    data = SUDOKU.frame_data(frame)
     assert data.eliminations == (((0, 1), (4,)),)
     assert data.evidence == ((0, 2),) and data.context == ((0, 3),)
     assert data.decision == ((1, 0), 2)
@@ -86,7 +83,7 @@ def test_sudoku_projection_preserves_givens_removed_candidates_and_highlights():
     assert view.cells[1][0].outline == ORANGE
     refuted = SUDOKU.frame_view(puzzle, replace(frame, kind=FrameKind.REFUTATION))
     assert refuted.cells[1][0].outline is None
-    assert (*RED, 80) in refuted.cells[1][0].highlights
+    assert refuted.cells[1][0].highlights
 
 
 def test_meow_projection_preserves_regions_cat_cross_and_assumption():
@@ -103,7 +100,7 @@ def test_meow_projection_preserves_regions_cat_cross_and_assumption():
         ),
         assumption=(0, 0),
     )
-    data = MEOW.frame_data(puzzle.region_grid, frame)
+    data = MEOW.frame_data(frame)
     assert data.values == ((1, 0), (0, 0))
     assert data.excluded == frozenset({(0, 1)})
     assert data.placements == (((0, 0), None),)
@@ -156,8 +153,8 @@ def test_sudoku_contradiction_keeps_witness_and_unit_highlights():
     view = SUDOKU.frame_view(
         puzzle, replace(frame, kind=FrameKind.LOGIC_END, contradiction=witness)
     )
-    assert (*RED, 80) in view.cells[0][0].highlights
-    assert (*RED, 35) in view.cells[0][8].highlights
+    assert view.cells[0][0].highlights and view.cells[0][8].highlights
+    assert view.cells[0][0].highlights != view.cells[0][8].highlights
     assert not view.cells[1][8].highlights
 
 

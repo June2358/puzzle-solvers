@@ -8,7 +8,7 @@ import pygame
 from .board import draw_board
 from .clipboard import ClipboardError, copy_text, paste_text
 from .drafts import save_draft
-from .layout import TOUCH_GAP, TOUCH_SIZE, get_board_layout
+from .layout import TOUCH_GAP, TOUCH_SIZE, get_board_layout, window_width
 from .puzzle import PuzzleDefinition
 from .runtime import browser_viewport, next_frame
 from .ui_components import (
@@ -56,7 +56,6 @@ class InputDialog:
         self.definition = definition
         self.title = f"{definition.title} · 문제 입력"
         self.prompt = definition.prompt
-        self.json_description = "복사한 퍼즐 JSON을 붙여넣고 불러오기를 누르세요."
         self.preset_names = tuple(definition.presets)
         self.draft = definition.normalize(
             self._blank(definition.default_size)
@@ -72,8 +71,7 @@ class InputDialog:
         self._symbol_active = False
         self._symbol_page = 0
         self._history: deque[Grid] = deque(maxlen=50)
-        self._painting = False
-        self._drag_recorded = False
+        self._paint_origin: Grid | None = None
         self._paint_value = definition.empty
         self._finger: int | None = None
         self._web_text_dialog: WebTextDialog | None = None
@@ -81,6 +79,7 @@ class InputDialog:
         self.notice_message = None
         self.running = True
         self.quit_requested = False
+        self._projected_draft: Grid | None = None
         self._layout_key = None
         self._refresh_layout()
 
@@ -89,13 +88,12 @@ class InputDialog:
 
     def _refresh_layout(self) -> bool:
         viewport = browser_viewport()
-        key = (self.board_size, viewport)
+        key = (self.board_size, window_width(viewport))
         if key == self._layout_key:
             return False
         layout = get_board_layout(self.board_size, viewport)
         self.layout = layout
         self._layout_key = key
-        self.cell_size = layout.cell_size
         self.panel_inner_x = layout.panel_rect.x + 18
         self.panel_inner_width = layout.panel_rect.width - 36
         self.screen = configure_display(layout.window_size, self.title)
@@ -194,6 +192,12 @@ class InputDialog:
         self.validation_error = message
         self.notice_message = None
 
+    def _project(self) -> BoardView:
+        if self.draft is not self._projected_draft:
+            self._projection = self.definition.editor_view(self.draft)
+            self._projected_draft = self.draft
+        return self._projection
+
     def draw(self) -> None:
         self.screen.fill(APP_BACKGROUND)
         draw_header(
@@ -203,7 +207,7 @@ class InputDialog:
             "문제 입력",
             self.select_button,
         )
-        view = self.definition.editor_view(self.draft)
+        view = self._project()
         draw_board(self.screen, self.layout, view, self.fonts, self.selected_cell)
         draw_coordinates(
             self.screen,
@@ -249,7 +253,7 @@ class InputDialog:
         swatches = {}
         if self.page_buttons:
             if view is None:
-                view = self.definition.editor_view(self.draft)
+                view = self._project()
             swatches = {
                 cell.marks[0].text: cell.background
                 for row in view.cells
@@ -263,26 +267,7 @@ class InputDialog:
         self.undo_button.draw(screen)
         self.start_button.draw(screen)
 
-        hint = (
-            "같은 영역은 같은 글자로 채우세요."
-            if self.page_buttons
-            else "빈칸을 누른 뒤 숫자를 선택하세요."
-        )
-        if not self._history and not any(
-            value != self.definition.empty for row in self.draft for value in row
-        ):
-            hint += "\n아래 예제로도 시작할 수 있어요."
-        if self._symbol_active:
-            name = (
-                "삭제"
-                if self.selected_symbol == self.definition.empty
-                else str(self.selected_symbol)
-            )
-            hint = f"{name} 선택 중  ·  칸을 누르거나 드래그하세요."
-        elif self.selected_cell is not None:
-            row, col = self.selected_cell
-            hint = f"{row + 1}행 {col + 1}열  ·  넣을 값을 선택하세요."
-        message = self.validation_error or self.notice_message or hint
+        message = self.validation_error or self.notice_message or self._input_hint()
         color = (
             CORAL if self.validation_error else LILAC if self.notice_message else MUTED
         )
@@ -320,6 +305,28 @@ class InputDialog:
         self.copy_prompt_button.draw(screen, quiet=True)
         self.paste_button.draw(screen, quiet=True)
 
+    def _input_hint(self) -> str:
+        if self._symbol_active:
+            name = (
+                "삭제"
+                if self.selected_symbol == self.definition.empty
+                else str(self.selected_symbol)
+            )
+            return f"{name} 선택 중  ·  칸을 누르거나 드래그하세요."
+        if self.selected_cell is not None:
+            row, col = self.selected_cell
+            return f"{row + 1}행 {col + 1}열  ·  넣을 값을 선택하세요."
+        hint = (
+            "같은 영역은 같은 글자로 채우세요."
+            if self.page_buttons
+            else "빈칸을 누른 뒤 숫자를 선택하세요."
+        )
+        if not self._history and not any(
+            value != self.definition.empty for row in self.draft for value in row
+        ):
+            hint += "\n아래 예제로도 시작할 수 있어요."
+        return hint
+
     @property
     def progress_text(self) -> str:
         count = sum(
@@ -330,12 +337,11 @@ class InputDialog:
         return f"{self.board_size}×{self.board_size} · {count}/{self.board_size**2}칸"
 
     def _end_gesture(self) -> None:
-        self._painting = False
+        self._paint_origin = None
         self._finger = None
 
     def _press(self, pos: tuple[int, int]) -> Grid | None:
-        self._painting = False
-        self._drag_recorded = False
+        self._paint_origin = None
         low, high = self.definition.size_range
         self.size_focused = low != high and self.size_field_rect.collidepoint(pos)
         if self.size_focused:
@@ -349,9 +355,12 @@ class InputDialog:
             value = self.draft[row][col]
             if self._symbol_active:
                 value = self.selected_symbol
-                self._set_cell(cell, value)
+            elif value == self.definition.empty:
+                return None
+            self._paint_origin = self.draft
             self._paint_value = value
-            self._painting = self._symbol_active or value != self.definition.empty
+            if self._symbol_active:
+                self._set_cell(cell, value)
             return None
         for i, button in enumerate(self.preset_buttons):
             if button.is_clicked(pos):
@@ -403,11 +412,12 @@ class InputDialog:
         return None
 
     def _drag(self, pos: tuple[int, int]) -> None:
-        if self._painting:
-            cell = self.layout.cell_at(pos)
-            if cell is not None:
-                self.selected_cell = cell
-                self._set_cell(cell, self._paint_value, drag=True)
+        if self._paint_origin is None:
+            return
+        cell = self.layout.cell_at(pos)
+        if cell is not None:
+            self._set_cell(cell, self._paint_value, drag=True)
+        self.selected_cell = cell
 
     def _handle_events(self, events: Iterable[pygame.event.Event]) -> Grid | None:
         events = tuple(events)
@@ -417,14 +427,11 @@ class InputDialog:
             self._end_gesture()
             return None
         for event in events:
-            if not self.running:
+            if not self.running or self._web_text_dialog is not None:
                 break
-            if self._web_text_dialog is not None:
-                continue
+            result = None
             if event.type == pygame.KEYDOWN:
                 result = self._handle_keydown(event)
-                if result is not None:
-                    return result
             elif event.type == pygame.WINDOWFOCUSLOST:
                 self._end_gesture()
                 self.size_focused = False
@@ -439,18 +446,13 @@ class InputDialog:
                 if event.type == pygame.FINGERDOWN and self._finger is None:
                     self._finger = finger
                     result = self._press(pos)
-                    if result is not None:
-                        return result
                 elif self._finger == finger:
-                    if event.type == pygame.FINGERMOTION:
-                        self._drag(pos)
-                    elif event.type == pygame.FINGERUP:
+                    self._drag(pos)
+                    if event.type == pygame.FINGERUP:
                         self._end_gesture()
             elif not getattr(event, "touch", False):
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     result = self._press(event.pos)
-                    if result is not None:
-                        return result
                 elif event.type == pygame.MOUSEMOTION:
                     buttons = getattr(event, "buttons", ())
                     if buttons and buttons[0]:
@@ -458,20 +460,21 @@ class InputDialog:
                     else:
                         self._end_gesture()
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                    self._drag(event.pos)
                     self._end_gesture()
+            if result is not None:
+                return result
         return None
 
     def _handle_keydown(self, event: pygame.event.Event) -> Grid | None:
         key = event.key
         mod = getattr(event, "mod", 0)
-        if mod & (pygame.KMOD_CTRL | pygame.KMOD_GUI | pygame.KMOD_ALT):
-            if key == pygame.K_v and not mod & pygame.KMOD_ALT:
+        if mod & pygame.KMOD_ALT:
+            return None
+        if mod & (pygame.KMOD_CTRL | pygame.KMOD_GUI):
+            if key == pygame.K_v:
                 self._handle_json_action()
-            elif (
-                key == pygame.K_z
-                and not mod & pygame.KMOD_ALT
-                and not self.size_focused
-            ):
+            elif key == pygame.K_z and not self.size_focused:
                 self._undo()
             return None
         if key == pygame.K_ESCAPE:
@@ -535,23 +538,37 @@ class InputDialog:
     def _set_cell(
         self, cell: Cell, value: int | str | None, *, drag: bool = False
     ) -> None:
-        r, c = cell
-        row = self.draft[r]
-        if row[c] == value:
+        row, col = cell
+        if self.draft[row][col] == value and (not drag or cell == self.selected_cell):
             return
-        if not drag or not self._drag_recorded:
-            self._history.append(self.draft)
-            self._drag_recorded = True
-        changed = row[:c] + (value,) + row[c + 1 :]
-        self.draft = self.draft[:r] + (changed,) + self.draft[r + 1 :]
-        self.validation_error = self.notice_message = None
-        save_draft(self.definition, self.draft)
+        cells = [cell]
+        # A fast drag can skip motion events. Only fill straight gaps.
+        if drag and self.selected_cell is not None:
+            r, c = self.selected_cell
+            if r == row:
+                cells.extend((row, x) for x in range(min(c, col) + 1, max(c, col)))
+            elif c == col:
+                cells.extend((y, col) for y in range(min(r, row) + 1, max(r, row)))
 
-    def _replace_grid(self, grid: Grid, *, remember: bool = True) -> None:
-        changed = grid != self.draft
-        if changed and remember:
+        rows = list(self.draft)
+        for r, c in cells:
+            values = rows[r]
+            if values[c] != value:
+                rows[r] = values[:c] + (value,) + values[c + 1 :]
+        remember = not drag or self.draft is self._paint_origin
+        self._update_draft(tuple(rows), remember=remember)
+
+    def _update_draft(self, grid: Grid, *, remember: bool) -> None:
+        if grid == self.draft:
+            return
+        if remember:
             self._history.append(self.draft)
         self.draft = grid
+        self.validation_error = self.notice_message = None
+        save_draft(self.definition, grid)
+
+    def _replace_grid(self, grid: Grid, *, remember: bool = True) -> None:
+        self._update_draft(grid, remember=remember)
         self.board_size = len(grid)
         self.size_text = str(self.board_size)
         self.selected_cell = None
@@ -561,8 +578,6 @@ class InputDialog:
         self.validation_error = self.notice_message = None
         self._end_gesture()
         self._refresh_layout()
-        if changed:
-            save_draft(self.definition, grid)
 
     def _apply_size(self) -> None:
         low, high = self.definition.size_range
@@ -612,7 +627,7 @@ class InputDialog:
             self._open_web_dialog(
                 lambda: WebTextDialog(
                     title="JSON 입력",
-                    description=self.json_description,
+                    description="복사한 퍼즐 JSON을 붙여넣고 불러오기를 누르세요.",
                     text="",
                     editable=True,
                 )

@@ -121,9 +121,34 @@ def build_web() -> None:
     {
       setTimeout(() => document.getElementById("retry")?.removeAttribute("hidden"), 15000);
       const canvas = document.getElementById("canvas");
+      // Keep modal keys out of SDL. The browser handles typing and button activation.
+      function dialogKey(event) {
+        const dialog = document.getElementById("puzzle-text-dialog-overlay");
+        if (!dialog) return;
+        event.stopImmediatePropagation();
+        if (event.type !== "keydown" || event.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          dialog.dataset.action = "cancel";
+        } else if (event.key === "Tab") {
+          const fields = dialog.querySelectorAll("textarea, button");
+          const first = fields[0], last = fields[fields.length - 1];
+          if (!dialog.contains(event.target) || event.target === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        }
+      }
+      for (const name of ["keydown", "keypress", "keyup"]) {
+        window.addEventListener(name, dialogKey, true);
+      }
       document.addEventListener("click", async event => {
-        const button = event.target.closest("#puzzle-text-dialog-overlay button[data-action=copy]");
+        const button = event.target.closest("#puzzle-text-dialog-overlay button[data-action]");
         if (!button) return;
+        if (button.dataset.action !== "copy") {
+          document.getElementById("puzzle-text-dialog-overlay").dataset.action = button.dataset.action;
+          return;
+        }
         const text = document.getElementById("puzzle-text-dialog-textarea");
         try {
           await navigator.clipboard.writeText(text.value);
@@ -140,12 +165,36 @@ def build_web() -> None:
         canvas.setAttribute("aria-label", document.title);
         window.scrollTo(0, 0);
       }).observe(document.querySelector("title"), {childList: true});
-      for (const name of ["wheel", "touchstart", "touchmove", "touchend", "touchcancel"]) {
-        window.addEventListener(name, event => {
-          if (event.target === canvas && canvas.getBoundingClientRect().height > innerHeight) {
-            event.stopImmediatePropagation();
-          }
-        }, {capture: true, passive: true});
+      const scrollable = () => canvas.getBoundingClientRect().height > innerHeight;
+      window.addEventListener("wheel", event => {
+        if (event.target === canvas && scrollable()) event.stopImmediatePropagation();
+      }, {capture: true, passive: true});
+
+      function isHorizontalDrag(start, move) {
+        if (!move.cancelable || move.touches.length !== 1) return false;
+        const from = start.touches[0], to = move.touches[0];
+        const dx = Math.abs(to.clientX - from.clientX);
+        const dy = Math.abs(to.clientY - from.clientY);
+        return dx >= 8 && dx > dy;
+      }
+
+      // Delay SDL input until we can distinguish a drag from a page scroll.
+      let pendingStart = null;
+      function routeTouch(event) {
+        if (event.target !== canvas || event === pendingStart) return;
+        if (event.type === "touchstart") pendingStart = scrollable() ? event : null;
+        if (!pendingStart) return;
+        if (event.type === "touchmove" && isHorizontalDrag(pendingStart, event)) {
+          event.preventDefault();
+          canvas.dispatchEvent(pendingStart);
+          pendingStart = null;
+          return;
+        }
+        event.stopImmediatePropagation();
+        if (!event.touches.length) pendingStart = null;
+      }
+      for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+        window.addEventListener(name, routeTouch, {capture: true, passive: name !== "touchmove"});
       }
     }
   </script>

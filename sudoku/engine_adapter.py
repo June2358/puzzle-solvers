@@ -26,8 +26,6 @@ def _direct_h1(
     cell = decision.cell
     value = decision.value
     row, col = cell
-    if grid[row][col] != 0 or value not in candidates[row][col]:
-        raise RuntimeError("현재 후보가 아닌 값을 H1 점수로 계산할 수 없습니다.")
 
     affected_peers = {
         peer
@@ -70,9 +68,6 @@ class SudokuDomain:
     @staticmethod
     def apply_deduction(state: SolverState, result: TechniqueResult) -> None:
         """Apply one logical wave previously computed from the unchanged state."""
-
-        if not result.has_changes:
-            raise RuntimeError("변경이 없는 논리 기법 결과는 적용할 수 없습니다.")
 
         for elimination in result.eliminations:
             removed = state.remove_candidates(elimination.cell, elimination.values)
@@ -129,13 +124,15 @@ class SudokuDomain:
     @staticmethod
     def search_candidates(snapshot: SudokuSnapshot) -> tuple[Assignment, ...]:
         grid, candidates = snapshot
-        empty_cells = tuple(cell for cell in CELLS if grid[cell[0]][cell[1]] == 0)
-        if not empty_cells:
-            raise RuntimeError("완성된 상태에서는 MRV 셀을 선택할 수 없습니다.")
-        cell = min(empty_cells, key=lambda cell: len(candidates[cell[0]][cell[1]]))
-        return tuple(
-            Assignment(cell, value) for value in sorted(candidates[cell[0]][cell[1]])
+        cell = min(
+            (cell for cell in CELLS if not grid[cell[0]][cell[1]]),
+            key=lambda cell: len(candidates[cell[0]][cell[1]]),
+            default=None,
         )
+        if cell is None:
+            raise RuntimeError("완성된 상태에서는 MRV 셀을 선택할 수 없습니다.")
+        row, col = cell
+        return tuple(Assignment(cell, value) for value in sorted(candidates[row][col]))
 
     @staticmethod
     def solution_key(snapshot: SudokuSnapshot) -> Grid:

@@ -61,16 +61,8 @@ class SolverState:
         clone._candidates = [row.copy() for row in self._candidates]
         return clone
 
-    def value_at(self, cell: Cell) -> int:
-        row, col = _validate_cell(cell)
-        return self._values[row][col]
-
     def to_grid(self) -> Grid:
         return tuple(map(tuple, self._values))
-
-    def candidates_at(self, cell: Cell) -> frozenset[int]:
-        row, col = _validate_cell(cell)
-        return self._candidates[row][col]
 
     def candidate_grid(self) -> CandidateGrid:
         return tuple(map(tuple, self._candidates))
@@ -88,10 +80,11 @@ class SolverState:
             return False
 
         self._values[row][col] = value
-        self._candidates[row][col] = frozenset({value})
-        for peer_row, peer_col in PEERS[cell]:
-            if self._values[peer_row][peer_col] == 0:
-                self._candidates[peer_row][peer_col] -= {value}
+        assigned = frozenset({value})
+        self._candidates[row][col] = assigned
+        for r, c in PEERS[cell]:
+            if value in self._candidates[r][c]:
+                self._candidates[r][c] -= assigned
         return True
 
     def remove_candidates(self, cell: Cell, values: Iterable[int]) -> frozenset[int]:
@@ -103,7 +96,8 @@ class SolverState:
             return frozenset()
 
         removed = self._candidates[row][col] & values_to_remove
-        self._candidates[row][col] -= removed
+        if removed:
+            self._candidates[row][col] -= removed
         return removed
 
     def empty_cells(self) -> tuple[Cell, ...]:
@@ -120,10 +114,9 @@ class SolverState:
                 )
 
         for unit_index, unit in enumerate(UNITS):
-            possible_values = frozenset().union(
+            missing_values = DIGITS.difference(
                 *(self._candidates[r][c] for r, c in unit)
             )
-            missing_values = DIGITS - possible_values
             if missing_values:
                 return ContradictionWitness(
                     kind=ContradictionKind.MISSING_DIGIT,
@@ -133,4 +126,7 @@ class SolverState:
         return None
 
     def is_complete(self) -> bool:
-        return not self.empty_cells() and self.find_contradiction() is None
+        return (
+            all(0 not in row for row in self._values)
+            and self.find_contradiction() is None
+        )

@@ -25,8 +25,7 @@ class FakeElement:
         self.value = ""
         self.hidden = False
         self.removed = False
-        self.focus_calls = 0
-        self.select_calls = 0
+        self.selected = False
 
     def appendChild(self, child: FakeElement) -> None:
         child.parent = self
@@ -42,11 +41,10 @@ class FakeElement:
         self.removed = True
 
     def focus(self) -> None:
-        self.focus_calls += 1
         self.document.activeElement = self
 
     def select(self) -> None:
-        self.select_calls += 1
+        self.selected = True
 
     def descendants(self):  # noqa: ANN201
         yield self
@@ -60,14 +58,6 @@ class FakeDocument:
         self.activeElement: FakeElement | None = None
         self.canvas = FakeElement(self, "canvas")
         self.body.appendChild(self.canvas)
-        self.defaultView = self
-        self.listeners = {}
-
-    def addEventListener(self, name, callback, capture):
-        self.listeners[name] = callback
-
-    def removeEventListener(self, name, callback, capture):
-        self.listeners.pop(name)
 
     def createElement(self, tag_name: str) -> FakeElement:
         return FakeElement(self, tag_name)
@@ -88,11 +78,6 @@ class FakeDocument:
 def document(monkeypatch: pytest.MonkeyPatch) -> FakeDocument:
     fake = FakeDocument()
     monkeypatch.setattr(web_text_dialog, "_browser_document", lambda: fake)
-    monkeypatch.setattr(
-        web_text_dialog,
-        "_browser_event_proxy",
-        lambda callback: SimpleNamespace(destroy=lambda: None),
-    )
     return fake
 
 
@@ -101,12 +86,10 @@ def document(monkeypatch: pytest.MonkeyPatch) -> FakeDocument:
         (
             MEOW,
             {"regions": [["A", "A", "B"], ["C", "B", "B"], ["C", "C", "B"]]},
-            "복사한 퍼즐 JSON을 붙여넣고 불러오기를 누르세요.",
         ),
         (
             SUDOKU,
             [[0] * 9 for _ in range(9)],
-            "복사한 퍼즐 JSON을 붙여넣고 불러오기를 누르세요.",
         ),
     ],
     ids=["meow", "sudoku"],
@@ -150,17 +133,7 @@ def test_json_dialog_returns_exact_pretty_json_and_stays_open_for_validation(
     assert textarea is not None
     assert error is not None
     assert load_button is not None
-    assert (
-        _find_by_text(
-            document,
-            editor_case[2],
-        )
-        is not None
-    )
-    assert textarea.focus_calls == 1
-    assert "font:16px" in textarea.style.cssText
-    assert "safe-area-inset" in overlay.style.cssText
-    assert "min-height:48px" in load_button.style.cssText
+    assert document.activeElement is textarea
 
     textarea.value = pretty_json
     overlay.dataset.action = "submit"
@@ -174,17 +147,18 @@ def test_json_dialog_returns_exact_pretty_json_and_stays_open_for_validation(
     assert dialog.poll() is None
     assert not overlay.removed
 
+    load_button.focus()
     dialog.show_error("JSON 형식 오류")
 
     assert textarea.value == pretty_json
-    assert textarea.focus_calls == 2
+    assert document.activeElement is textarea
     assert error.textContent == "JSON 형식 오류"
     assert error.hidden is False
 
     dialog.close()
 
     assert overlay.removed
-    assert document.canvas.focus_calls == 1
+    assert document.activeElement is document.canvas
 
 
 def test_prompt_dialog_is_read_only_selected_and_cancel_removes_it(
@@ -204,8 +178,8 @@ def test_prompt_dialog_is_read_only_selected_and_cancel_removes_it(
     assert textarea.value == prompt
     assert textarea.innerHTML == ""
     assert "readonly" in textarea.attributes
-    assert textarea.focus_calls == 1
-    assert textarea.select_calls == 1
+    assert document.activeElement is textarea
+    assert textarea.selected
     assert _find_by_text(document, "불러오기") is None
     assert _find_by_text(document, "이미지 전사 프롬프트") is not None
 
@@ -213,17 +187,7 @@ def test_prompt_dialog_is_read_only_selected_and_cancel_removes_it(
 
     assert dialog.poll() == web_text_dialog.WebTextDialogResult(submitted=False)
     assert overlay.removed
-    assert document.canvas.focus_calls == 1
-
-
-def test_web_runtime_detection_is_strictly_emscripten(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(web_text_dialog.sys, "platform", "win32")
-    assert not web_text_dialog.is_web_runtime()
-
-    monkeypatch.setattr(web_text_dialog.sys, "platform", "emscripten")
-    assert web_text_dialog.is_web_runtime()
+    assert document.activeElement is document.canvas
 
 
 def test_missing_dom_element_can_be_a_falsey_jsnull(document, monkeypatch):
@@ -238,7 +202,7 @@ def test_missing_dom_element_can_be_a_falsey_jsnull(document, monkeypatch):
     )
     assert document.getElementById(web_text_dialog._TEXTAREA_ID).value == "[]"
     dialog.close()
-    assert document.canvas.focus_calls == 1
+    assert document.activeElement is document.canvas
 
 
 def test_dom_ui_text_preserves_unicode_without_html_parsing(

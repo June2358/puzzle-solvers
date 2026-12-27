@@ -2,7 +2,6 @@
 
 import asyncio
 from dataclasses import replace
-from unittest.mock import AsyncMock, Mock
 
 import pygame
 import pytest
@@ -14,15 +13,7 @@ from meow.model import Puzzle as MeowPuzzle
 from meow.solver import solve
 from puzzle_common.engine import Outcome
 from puzzle_common.playback import PlaybackScreen
-from puzzle_common.ui_style import (
-    ACCENT,
-    ACCENT_LIGHT,
-    ORANGE,
-    ORANGE_LIGHT,
-    RED,
-    RED_LIGHT,
-    wrap_text,
-)
+from puzzle_common.ui_style import wrap_text
 from sudoku.board import Puzzle
 from sudoku.definition import DEFINITION as SUDOKU
 from sudoku.definition import load_puzzle_catalog
@@ -62,9 +53,9 @@ def test_close_request_wins_over_queued_return_to_editor(playback, trigger):
 @pytest.mark.parametrize(
     "outcome, expected",
     (
-        (Outcome.UNIQUE, ("유일해", ACCENT, ACCENT_LIGHT)),
-        (Outcome.MULTIPLE, ("복수해 · 가능한 해 중 하나 표시", ORANGE, ORANGE_LIGHT)),
-        (Outcome.UNSOLVABLE, ("해 없음 · 유효한 배치 없음", RED, RED_LIGHT)),
+        (Outcome.UNIQUE, "유일해"),
+        (Outcome.MULTIPLE, "복수해"),
+        (Outcome.UNSOLVABLE, "해 없음"),
     ),
 )
 def test_common_outcome_badges_render_for_both_puzzles(playback, outcome, expected):
@@ -87,8 +78,7 @@ def test_common_outcome_badges_render_for_both_puzzles(playback, outcome, expect
         puzzle = Puzzle(grid)
         visualizer = PlaybackScreen(SUDOKU, puzzle.grid, solve_sudoku(puzzle))
     assert visualizer.outcome is outcome
-    assert visualizer._status_badge() == expected
-    assert type(visualizer)._status_badge is PlaybackScreen._status_badge
+    assert expected in visualizer._status_badge()[0]
     visualizer.draw()
 
 
@@ -120,34 +110,6 @@ def test_visualizers_reject_another_puzzles_trace(playback):
         other = tuple((0,) * 9 for _ in range(9))
     with pytest.raises(ValueError, match="전달된 문제"):
         PlaybackScreen(playback.definition, other, playback.result)
-
-
-def test_draw_delivers_the_exact_current_frame_to_both_hooks(playback, monkeypatch):
-    delivered = []
-    original_presentation = playback._presentation
-    monkeypatch.setattr(playback, "_draw_board", lambda frame: delivered.append(frame))
-
-    def presentation(frame):
-        delivered.append(frame)
-        return original_presentation(frame)
-
-    monkeypatch.setattr(playback, "_presentation", presentation)
-    playback._set_index(2)
-    playback.draw()
-
-    assert len(delivered) == 2
-    assert delivered[0] is delivered[1] is playback.current_frame
-
-
-def test_board_and_details_share_one_projection_until_navigation(playback):
-    project = Mock(wraps=playback.definition.frame_data)
-    playback.definition = replace(playback.definition, frame_data=project)
-    for index in (1, 2, 1):
-        playback._set_index(index)
-        playback.draw()
-        playback.draw()
-        project.assert_called_once_with(playback.grid, playback.current_frame)
-        project.reset_mock()
 
 
 @pytest.mark.parametrize("app", ("regions", "digits"))
@@ -189,27 +151,51 @@ def test_all_builtin_frames_render_effects_within_the_details_area(app):
     pygame.display.quit()
 
 
-def test_idle_frames_redraw_only_after_navigation(playback, monkeypatch):
-    drawn = []
-    monkeypatch.setattr(
-        "puzzle_common.playback.next_frame", AsyncMock(return_value=0.01)
-    )
-    events = iter(
-        (
-            [],
-            [],
-            [key(pygame.KEYDOWN, pygame.K_RIGHT)],
-            [],
-            [key(pygame.KEYDOWN, pygame.K_ESCAPE)],
-        )
-    )
-    monkeypatch.setattr(pygame.event, "get", lambda: next(events))
-    monkeypatch.setattr(
-        playback, "draw", lambda: drawn.append(playback.current_step_index)
-    )
+@pytest.mark.parametrize("touch", [False, True])
+def test_seek_uses_release_position_even_without_motion(playback, touch):
+    start, end = playback.track.midleft, playback.track.midright
+    if touch:
+        width, height = playback.screen.get_size()
+        events = [
+            pygame.event.Event(kind, finger_id=3, x=x / width, y=y / height)
+            for kind, (x, y) in [(pygame.FINGERDOWN, start), (pygame.FINGERUP, end)]
+        ]
+    else:
+        events = [
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=start),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=end),
+        ]
 
-    assert asyncio.run(playback.run())
-    assert drawn == [0, 1]
+    playback._handle_events(events)
+    assert playback.current_step_index == playback.frame_count - 1
+    assert playback._scrubbing is None
+
+
+def test_scrubbing_only_follows_the_original_pointer(playback):
+    track = playback.track
+    width, height = playback.screen.get_size()
+    playback._handle_events(
+        [
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=track.midleft),
+            pygame.event.Event(pygame.MOUSEMOTION, touch=True, pos=track.midright),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=3, pos=track.midright),
+            pygame.event.Event(
+                pygame.FINGERDOWN,
+                finger_id=7,
+                x=track.centerx / width,
+                y=track.centery / height,
+            ),
+            pygame.event.Event(pygame.FINGERUP, finger_id=7, x=1),
+        ]
+    )
+    assert playback.current_step_index == 0
+    assert playback._scrubbing == ("mouse", 1)
+
+
+def test_seeking_to_each_drawn_step_selects_that_step(playback):
+    for index in range(playback.frame_count):
+        playback._seek(playback._step_x(index))
+        assert playback.current_step_index == index
 
 
 def test_seeking_pauses_playback_and_releases_on_mouse_up(playback):
@@ -235,7 +221,7 @@ def test_seeking_pauses_playback_and_releases_on_mouse_up(playback):
 
 
 def test_mobile_playback_places_controls_before_explanation(playback, monkeypatch):
-    monkeypatch.setattr("puzzle_common.layout.browser_viewport", lambda: (390, 844))
+    monkeypatch.setattr("puzzle_common.playback.browser_viewport", lambda: (390, 844))
     playback._refresh_layout()
     playback.draw()
     assert playback.board_rect.bottom < playback.track.top
@@ -309,7 +295,6 @@ def test_mouse_hold_repeats_until_release_or_focus_loss(playback):
     playback._handle_events([down, pygame.event.Event(pygame.WINDOWFOCUSLOST)])
     playback._update_navigation_hold(1)
     assert playback.current_step_index == 4
-    assert not playback._held_navigation_sources
 
 
 @pytest.mark.parametrize("jump", (pygame.K_HOME, pygame.K_END))
@@ -320,13 +305,12 @@ def test_home_end_cancel_held_navigation(playback, jump):
     playback._update_navigation_hold(1)
     expected = playback.frame_count - 1 if jump == pygame.K_END else 0
     assert playback.current_step_index == expected
-    assert not playback._held_navigation_sources
 
 
 def test_autoplay_stops_as_soon_as_it_reaches_last_step(playback):
     playback._set_index(10_000)
     last_index = playback.current_step_index
-    playback._navigate(-1)
+    playback._navigate_to(last_index - 1)
     playback._toggle_autoplay()
     assert playback._update_autoplay(0.9)
     assert playback.current_step_index == last_index

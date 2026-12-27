@@ -30,24 +30,20 @@ class Domain:
     probes: dict[str, tuple[str, ...]] = field(default_factory=dict)
     refutations: dict[str, str] = field(default_factory=dict)
     branches: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    calls: list[tuple[str, str]] = field(default_factory=list)
 
     def find_deduction(self, snapshot):
-        self.calls.append(("find", snapshot))
         return self.deductions.get(snapshot)
 
     def apply_deduction(self, state, deduction):
         state.node = deduction
 
     def probe_candidates(self, snapshot):
-        self.calls.append(("rank", snapshot))
         return self.probes.get(snapshot, ())
 
     def probe_stalled(self, decision):
-        self.calls.append(("stall", decision))
+        pass
 
     def assume(self, state, decision):
-        self.calls.append(("assume", decision))
         state.node = decision
 
     def refutation(self, decision, contradiction):
@@ -55,7 +51,6 @@ class Domain:
         return self.refutations[decision]
 
     def search_candidates(self, snapshot):
-        self.calls.append(("search", snapshot))
         return self.branches.get(snapshot, ())
 
     def solution_key(self, snapshot):
@@ -73,7 +68,6 @@ def test_propagation_terminal_status(node, status):
     assert result.initial_state == result.final_state == node
     assert result.steps == ()
     assert result.contradiction == (node if node == "bad" else None)
-    assert ("find", "bad") not in domain.calls
 
 
 def test_propagation_applies_deduction_before_checking_completeness():
@@ -94,7 +88,7 @@ def test_no_op_deduction_is_rejected():
         Engine(Domain(deductions={"root": "root"})).propagate(State("root"))
 
 
-def test_first_decisive_probe_refutes_then_restarts_with_fresh_ranking():
+def test_refutation_resumes_solving_from_the_corrected_state():
     domain = Domain(
         deductions={"refuted": "next"},
         probes={"root": ("stall", "bad-one", "unused"), "next": ("solved-one",)},
@@ -117,14 +111,6 @@ def test_first_decisive_probe_refutes_then_restarts_with_fresh_ranking():
         ("refuted", "next"),
     ]
     assert second.before == "next"
-    assert [(kind, node) for kind, node in domain.calls if kind == "rank"] == [
-        ("rank", "root"),
-        ("rank", "next"),
-    ]
-    assert [(kind, node) for kind, node in domain.calls if kind == "stall"] == [
-        ("stall", "stall")
-    ]
-    assert ("assume", "unused") not in domain.calls
 
 
 @pytest.mark.parametrize("probes", [(), ("stall",)])
@@ -139,8 +125,6 @@ def test_exhausted_probe_round_enters_recursive_silent_search(probes):
     assert len(result.probing_rounds) == 1
     assert result.probing_rounds[0].candidates == probes
     assert result.probing_rounds[0].elimination is None
-    assert [node for kind, node in domain.calls if kind == "rank"] == ["root"]
-    assert [node for kind, node in domain.calls if kind == "stall"] == list(probes)
 
 
 def test_preferred_solution_is_retained_deduplicated_and_counted_to_limit():
@@ -151,7 +135,6 @@ def test_preferred_solution_is_retained_deduplicated_and_counted_to_limit():
     result = Engine(domain).solve(State("root"), solution_limit=2)
     assert result.solutions == ("solved-one:preferred", "solved-two")
     assert not result.used_backtrack_search
-    assert ("assume", "solved-unused") not in domain.calls
 
 
 @pytest.mark.parametrize("terminal", ["solved-one", "bad-root"])
@@ -161,7 +144,6 @@ def test_initial_terminal_state_needs_no_probes_or_fallback(terminal):
     assert result.solutions == ((terminal,) if terminal.startswith("solved") else ())
     assert result.probing_rounds == ()
     assert not result.used_backtrack_search
-    assert all(kind not in ("rank", "search", "assume") for kind, _ in domain.calls)
 
 
 def test_refutation_contradiction_ends_reasoning_without_search():

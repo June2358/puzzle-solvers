@@ -11,6 +11,7 @@ MARGIN = 45
 GRID_START_Y = 70
 PANEL_GAP = 30
 PANEL_WIDTH = 350
+WINDOW_WIDTH = 2 * MARGIN + BOARD_AREA + PANEL_GAP + PANEL_WIDTH
 WINDOW_HEIGHT = 700
 TOUCH_SIZE = 44
 TOUCH_GAP = 8
@@ -50,6 +51,12 @@ class BoardLayout:
         )
 
 
+def window_width(viewport: tuple[int, int] | None) -> int:
+    if viewport is None:
+        return WINDOW_WIDTH
+    return max(360, min(WINDOW_WIDTH, viewport[0]))
+
+
 def get_board_layout(
     size: int,
     viewport: tuple[int, int] | None = None,
@@ -61,12 +68,11 @@ def get_board_layout(
     if not 1 <= size <= BOARD_AREA:
         raise ValueError("격자 크기는 보드 영역 안에 들어가는 양수여야 합니다.")
     viewport = viewport if viewport is not None else browser_viewport()
-    desktop_width = 2 * MARGIN + BOARD_AREA + PANEL_GAP + PANEL_WIDTH
-    width = max(360, viewport[0]) if viewport is not None else desktop_width
+    width = window_width(viewport)
     area = min(BOARD_AREA, width - 64)
     cell_size = max(1, area // size)
     board_rect = pygame.Rect((0, 0), (cell_size * size,) * 2)
-    if width < desktop_width:
+    if width < WINDOW_WIDTH:
         board_rect.midtop = (width // 2, GRID_START_Y)
         panel_rect = pygame.Rect(
             0, board_rect.bottom + 16, min(width - 24, BOARD_AREA + 36), panel_height
@@ -83,5 +89,5 @@ def get_board_layout(
         pygame.Rect(
             panel_x, GRID_START_Y, PANEL_WIDTH, WINDOW_HEIGHT - 2 * GRID_START_Y
         ),
-        (desktop_width, WINDOW_HEIGHT),
+        (width, WINDOW_HEIGHT),
     )

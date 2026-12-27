@@ -1,6 +1,6 @@
 """Shared deduction, one-ply refutation, and bounded search execution."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from typing import Protocol, Self
 
@@ -122,20 +122,33 @@ class Engine[State: EngineState, Snapshot, Deduction, Decision, Witness]:
     ) -> None:
         self.domain = domain
 
-    def _apply(self, state: State, deduction: Deduction, before: Snapshot) -> Snapshot:
-        self.domain.apply_deduction(state, deduction)
-        after = state.snapshot()
-        if after == before:
-            raise RuntimeError("A deduction must change the state.")
-        return after
-
     def propagate(
         self, state: State, record: bool = True
     ) -> LogicRun[Snapshot, Deduction, Witness]:
         """Mutate state until contradiction or a logical fixed point."""
-        initial = before = state.snapshot()
+        return self._run_logic(state, state.snapshot(), record=record)
+
+    def _run_logic(
+        self,
+        state: State,
+        initial: Snapshot,
+        *,
+        deduction: Deduction | None = None,
+        record: bool = True,
+    ) -> LogicRun[Snapshot, Deduction, Witness]:
+        """A refutation starts at an already checked fixed point."""
+        before = initial
         steps: list[LogicStep[Snapshot, Deduction]] = []
         while True:
+            if deduction is not None:
+                self.domain.apply_deduction(state, deduction)
+                after = state.snapshot()
+                if after == before:
+                    raise RuntimeError("A deduction must change the state.")
+                if record:
+                    steps.append(LogicStep(before, after, deduction))
+                before = after
+
             contradiction = state.find_contradiction()
             if contradiction is not None:
                 status = LogicStatus.CONTRADICTION
@@ -146,10 +159,6 @@ class Engine[State: EngineState, Snapshot, Deduction, Decision, Witness]:
                     LogicStatus.SOLVED if state.is_complete() else LogicStatus.STALLED
                 )
                 break
-            after = self._apply(state, deduction, before)
-            if record:
-                steps.append(LogicStep(before, after, deduction))
-            before = after
         return LogicRun(status, initial, before, tuple(steps), contradiction)
 
     def solve(
@@ -180,13 +189,7 @@ class Engine[State: EngineState, Snapshot, Deduction, Decision, Witness]:
                 if result.contradiction is None:
                     raise RuntimeError("A contradictory probe needs a witness.")
                 deduction = self.domain.refutation(decision, result.contradiction)
-                after = self._apply(state, deduction, before)
-                resumed = self.propagate(state)
-                root = elimination = replace(
-                    resumed,
-                    initial_state=before,
-                    steps=(LogicStep(before, after, deduction), *resumed.steps),
-                )
+                root = elimination = self._run_logic(state, before, deduction=deduction)
                 break
             rounds.append(ProbeRound(before, candidates, tuple(probes), elimination))
             if elimination is None:

@@ -13,14 +13,6 @@ from .solve_types import Deduction, Technique, UnitKind, UnitRef
 from .state import LogicSnapshot
 
 
-def _units(puzzle: Puzzle, kind: UnitKind) -> tuple[Unit, ...]:
-    return {
-        UnitKind.ROW: puzzle.rows,
-        UnitKind.COLUMN: puzzle.cols,
-        UnitKind.REGION: puzzle.regions,
-    }[kind]
-
-
 def _index(puzzle: Puzzle, kind: UnitKind, cell: Cell) -> int:
     if kind is UnitKind.REGION:
         return puzzle.region_of(cell)
@@ -42,14 +34,15 @@ def _names(kind: UnitKind, indices: tuple[int, ...] | list[int]) -> str:
 def _active_units(
     state: LogicSnapshot, kind: UnitKind
 ) -> Iterator[tuple[int, Unit, tuple[Cell, ...]]]:
-    for index, unit, cells in state.open_units(_units(state.puzzle, kind)):
+    for index, unit, cells in state.open_units(kind.units(state.puzzle)):
         if cells:
             yield index, unit, cells
 
 
 def find_placed_cat_elimination(state: LogicSnapshot) -> Deduction | None:
+    possible = set(state.possible_cells)
     for cat in sorted(state.cats):
-        targets = tuple(sorted(filter(state.is_possible, state.puzzle.conflicts[cat])))
+        targets = tuple(sorted(state.puzzle.conflicts[cat] & possible))
         if targets:
             reason = f"{cell_name(cat)}에 고양이가 있으므로, 같은 행·열·색상 영역 또는 인접한 칸에는 고양이를 놓을 수 없습니다."
             return Deduction(
@@ -99,7 +92,7 @@ def find_region_line_lock(state: LogicSnapshot) -> Deduction | None:
             lock = locked_candidate_targets(
                 unit,
                 cells,
-                _units(state.puzzle, target),
+                target.units(state.puzzle),
                 partial(_index, state.puzzle, target),
                 state.is_possible,
             )
@@ -117,12 +110,11 @@ def find_region_line_lock(state: LogicSnapshot) -> Deduction | None:
 
 def find_unit_support(state: LogicSnapshot) -> Deduction | None:
     conflicts = state.puzzle.conflicts
+    possible = set(state.possible_cells)
     for kind in (UnitKind.REGION, UnitKind.ROW, UnitKind.COLUMN):
         for i, _, cells in _active_units(state, kind):
-            blocked = conflicts[cells[0]].intersection(
-                *(conflicts[c] for c in cells[1:])
-            )
-            targets = tuple(sorted(filter(state.is_possible, blocked)))
+            blocked = possible.intersection(*(conflicts[c] for c in cells))
+            targets = tuple(sorted(blocked))
             if targets:
                 label = _name(kind, i)
                 where = (
@@ -144,6 +136,7 @@ def find_unit_support(state: LogicSnapshot) -> Deduction | None:
 
 def find_hall_lock(state: LogicSnapshot) -> Deduction | None:
     puzzle = state.puzzle
+    possible = set(state.possible_cells)
     active = {kind: tuple(_active_units(state, kind)) for kind in UnitKind}
     row, col, reg = UnitKind.ROW, UnitKind.COLUMN, UnitKind.REGION
     for source, target in (
@@ -171,8 +164,8 @@ def find_hall_lock(state: LogicSnapshot) -> Deduction | None:
                     sorted(
                         c
                         for j in indices
-                        for c in _units(puzzle, target)[j]
-                        if c not in evidence and state.is_possible(c)
+                        for c in target.units(puzzle)[j]
+                        if c in possible and c not in evidence
                     )
                 )
                 if excluded:

@@ -27,9 +27,6 @@ def test_contradictory_probe_restores_then_refutes_and_resumes_logic():
     assert refutation.deduction.exclusions == (first_probe.assumption,)
     assert refutation.active_assumption is None
     assert refutation.snapshot.is_excluded(first_probe.assumption)
-    assert sum(frame.kind is FrameKind.LOGIC_END for frame in frames) == (
-        1 + len(result.run.probing_rounds)
-    )
     assert frames[-1].kind is FrameKind.FINAL
 
 
@@ -44,7 +41,7 @@ def test_solved_probe_goes_directly_to_final_without_restore():
     assert frames[-2].status is LogicStatus.SOLVED
     assert frames[-1].kind is FrameKind.FINAL
     assert FrameKind.SEARCH not in {frame.kind for frame in frames}
-    assert frames[-1].snapshot is result.solution
+    assert frames[-1].snapshot == result.solution
 
 
 def test_shared_frames_keep_native_deductions_and_probe_context():
@@ -59,10 +56,8 @@ def test_shared_frames_keep_native_deductions_and_probe_context():
     ]
     for frame in frames:
         if frame.deduction is not None:
-            details = DEFINITION.describe(
-                frame.snapshot.puzzle.region_grid, frame, result
-            )
-            data = DEFINITION.frame_data(frame.snapshot.puzzle.region_grid, frame)
+            data = DEFINITION.frame_data(frame)
+            details = DEFINITION.build_details(frame, result, data)
             assert data.technique == SOLVER_ALGORITHM_LABELS[frame.deduction.algorithm]
             assert details.reason == data.reason
             assert details.technique == data.technique
@@ -77,11 +72,11 @@ def test_stalled_probes_restore_before_search(stalled_probe_puzzle):
     assert len(restores) == len(result.run.probing_rounds[-1].probes)
     assert all(frame.active_assumption is None for frame in restores)
     for frame in restores:
-        details = DEFINITION.describe(stalled_probe_puzzle.region_grid, frame, result)
+        details = DEFINITION.describe(frame, result)
         assert details.assumption == ""
         assert details.reason
     assert [frame.kind for frame in frames[-2:]] == [FrameKind.SEARCH, FrameKind.FINAL]
-    assert frames[-1].snapshot is result.solution
+    assert frames[-1].snapshot == result.solution
 
 
 def test_no_probe_candidate_is_explained_before_search():
@@ -91,7 +86,7 @@ def test_no_probe_candidate_is_explained_before_search():
     selection = next(
         frame for frame in frames if frame.kind is FrameKind.PROBING_SELECT
     )
-    details = DEFINITION.describe(puzzle.region_grid, selection, result)
+    details = DEFINITION.describe(selection, result)
 
     assert "후보" in details.title
     assert "없" in details.reason
@@ -113,7 +108,7 @@ def test_region_names_stay_private_and_region_colors_follow_evidence():
     region_frames = []
 
     for frame in frames:
-        details = DEFINITION.describe(frame.snapshot.puzzle.region_grid, frame, result)
+        details = DEFINITION.describe(frame, result)
         assert "SECRET_REGION_" not in details.title + details.reason
         if details.region_colors:
             region_frames.append(frame)

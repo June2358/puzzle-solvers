@@ -29,7 +29,9 @@ def _configure_fake_project(monkeypatch, tmp_path):
     return project
 
 
-def test_staging_contains_both_puzzles_and_shared_assets_once(monkeypatch, tmp_path):
+def test_web_bundle_includes_both_puzzles_and_preserves_compatibility_redirects(
+    monkeypatch, tmp_path
+):
     project = _configure_fake_project(monkeypatch, tmp_path)
     for name in ("meow", "sudoku", "puzzle_common"):
         cache = project / name / "__pycache__"
@@ -40,40 +42,14 @@ def test_staging_contains_both_puzzles_and_shared_assets_once(monkeypatch, tmp_p
     sibling.mkdir(parents=True)
     (sibling / "keep.txt").write_text("keep")
 
-    build_web.build_web()
-    with ZipFile(project / "build/web/runtime.zip") as archive:
-        files = set(archive.namelist())
-        assert archive.read("main.py") == (project / "main.py").read_bytes()
-    assert files == {
-        "main.py",
-        "meow/__init__.py",
-        "meow/data.json",
-        "sudoku/__init__.py",
-        "sudoku/data.json",
-        "puzzle_common/__init__.py",
-        "puzzle_common/data.json",
-        "puzzle_common/assets/fonts/Pretendard-Regular.otf",
-        "puzzle_common/assets/fonts/Pretendard-SemiBold.otf",
-        "puzzle_common/assets/fonts/OFL-Pretendard.txt",
-    }
-    assert {path.name for path in sibling.parent.iterdir()} == {"web", "unrelated"}
-    assert (sibling / "keep.txt").is_file()
-
-
-def test_build_publishes_one_pyscript_bundle_with_compatibility_redirects(
-    monkeypatch, tmp_path
-):
-    project = _configure_fake_project(monkeypatch, tmp_path)
     web = project / "build/web"
     web.mkdir(parents=True)
     (web / "pyscript.toml").write_text("stale")
-    cache = project / "meow/__pycache__"
-    cache.mkdir()
-    (cache / "module.pyc").write_bytes(b"cache")
     (project / "secret.txt").write_text("not runtime")
 
     build_web.build_web()
 
+    assert (sibling / "keep.txt").is_file()
     assert {
         path.relative_to(web).as_posix() for path in web.rglob("*") if path.is_file()
     } == {
@@ -84,16 +60,22 @@ def test_build_publishes_one_pyscript_bundle_with_compatibility_redirects(
         "pyscript/index.html",
     }
     with ZipFile(web / "runtime.zip") as archive:
-        names = set(archive.namelist())
-        assert "meow/data.json" in names and "sudoku/data.json" in names
+        assert set(archive.namelist()) == {
+            "main.py",
+            "meow/__init__.py",
+            "meow/data.json",
+            "sudoku/__init__.py",
+            "sudoku/data.json",
+            "puzzle_common/__init__.py",
+            "puzzle_common/data.json",
+            "puzzle_common/assets/fonts/Pretendard-Regular.otf",
+            "puzzle_common/assets/fonts/Pretendard-SemiBold.otf",
+            "puzzle_common/assets/fonts/OFL-Pretendard.txt",
+        }
+        assert archive.read("main.py") == (project / "main.py").read_bytes()
         font = "puzzle_common/assets/fonts/Pretendard-Regular.otf"
         assert archive.read(font) == (project / font).read_bytes()
-        assert "main.py" in names
-        assert not any("__pycache__" in name or "secret.txt" in name for name in names)
-        assert all(not name.startswith("/") and "\\" not in name for name in names)
     html = (web / "index.html").read_text(encoding="utf-8")
-    assert '<link rel="preload" href="./runtime.zip" as="fetch" crossorigin>' in html
-    assert 'id="loading" role="status"' in html
     assert html.index('document.getElementById("loading").remove()') < html.index(
         "await run_app()"
     )

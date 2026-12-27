@@ -1,52 +1,38 @@
+import pytest
+
 from meow.definition import load_preset
-from meow.solver import solve, solve_logically
-from meow.state import LogicState
+from meow.solver import solve_logically
+from meow.state import InvalidStateTransitionError, LogicState
 from puzzle_common.engine import LogicStatus
 
 
-def test_public_solve_runs_shared_engine_probing(monkeypatch) -> None:
-    from puzzle_common.engine import Engine
+def test_snapshots_remain_independent_after_branching() -> None:
+    state = LogicState(load_preset("보통"))
+    state.exclude((0, 1))
+    initial = state.snapshot()
+    branch = state.clone()
+    assert not branch.exclude((0, 1))
+    with pytest.raises(InvalidStateTransitionError):
+        branch.place_cat((0, 1))
 
-    original = Engine.solve
-    runs = []
+    branch.place_cat((0, 0))
+    state.exclude((0, 0))
 
-    def solve_and_record(self, state, *, solution_limit):
-        run = original(self, state, solution_limit=solution_limit)
-        runs.append(run)
-        return run
-
-    monkeypatch.setattr(Engine, "solve", solve_and_record)
-
-    result = solve(load_preset("전문가"))
-
-    assert len(runs) == 1
-    assert runs[0].probing_rounds
-    assert runs[0].solutions
-    assert result.run.probing_rounds
-    assert result.run.probing_rounds[0].probes[0].assumption == (0, 2)
-    assert result.solution is runs[0].solutions[0]
+    assert initial.is_possible((0, 0))
+    assert branch.snapshot().cats == {(0, 0)}
+    assert branch.snapshot().is_excluded((0, 1))
+    assert state.snapshot().is_excluded((0, 0))
+    assert not state.snapshot().cats
 
 
-def test_logical_entry_uses_shared_engine_without_mutating_input(monkeypatch) -> None:
-    from puzzle_common.engine import Engine
-
+def test_logical_solve_preserves_input_board() -> None:
     puzzle = load_preset("보통")
     state = LogicState(puzzle)
     state.place_cat((0, 0))
     before = state.snapshot()
-    original = Engine.propagate
-    states = []
-
-    def propagate_and_record(self, working, *, record=True):
-        states.append(working)
-        return original(self, working, record=record)
-
-    monkeypatch.setattr(Engine, "propagate", propagate_and_record)
 
     result = solve_logically(puzzle, state)
 
-    assert len(states) == 1
-    assert states[0] is not state
     assert state.snapshot() == before
     assert result.initial_state == before
     assert result.status is LogicStatus.SOLVED

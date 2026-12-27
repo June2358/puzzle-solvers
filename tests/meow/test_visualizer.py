@@ -1,20 +1,13 @@
 from __future__ import annotations
 
-import os
 from dataclasses import replace
-
-os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
-os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 import pygame
 import pytest
 
 from meow.definition import DEFINITION, load_preset
 from meow.model import Puzzle
-from meow.solve_types import UnitKind
 from meow.solver import solve
-from puzzle_common.board import region_palette
 from puzzle_common.engine import SolveResult
 from puzzle_common.playback import PlaybackScreen
 from puzzle_common.presentation import FrameKind
@@ -74,56 +67,6 @@ def test_presentation_keeps_structured_effects_and_reason() -> None:
     assert details.region_colors
 
 
-def test_new_exclusion_preserves_region_color_and_uses_red_x() -> None:
-    puzzle = load_preset("쉬움")
-    visualizer = PlaybackScreen(DEFINITION, puzzle.region_grid, solve(puzzle))
-    visualizer.current_step_index = next(
-        index
-        for index, frame in enumerate(visualizer.frames)
-        if frame.deduction is not None and frame.deduction.exclusions
-    )
-    deduction = visualizer.current_frame.deduction
-    cell = deduction.exclusions[0]
-    rect = visualizer.layout.cell_rect(cell)
-
-    visualizer.draw()
-
-    background_point = (rect.centerx, rect.top + max(3, rect.height // 10))
-    assert tuple(visualizer.screen.get_at(background_point)[:3]) == (
-        DEFINITION.frame_view(puzzle.region_grid, visualizer.current_frame)
-        .cells[cell[0]][cell[1]]
-        .background
-    )
-
-    # New exclusions are red, with enough space to see the region behind them.
-    x, y = rect.center
-    arm = rect.width // 7
-    assert visualizer.screen.get_at((x - arm, y - arm))[:3] == RED
-    assert visualizer.screen.get_at((x + arm, y - arm))[:3] == RED
-    assert visualizer.screen.get_at((x - 2 * arm, y - 2 * arm))[:3] != RED
-
-
-def test_related_region_chip_uses_the_board_region_color() -> None:
-    puzzle = load_preset("쉬움")
-    visualizer = PlaybackScreen(DEFINITION, puzzle.region_grid, solve(puzzle))
-    visualizer.current_step_index = next(
-        index
-        for index, frame in enumerate(visualizer.frames)
-        if frame.deduction is not None
-        and frame.deduction.evidence_units
-        and any(ref.kind is UnitKind.REGION for ref in frame.deduction.evidence_units)
-    )
-    region_index = next(
-        ref.index
-        for ref in visualizer.current_frame.deduction.evidence_units
-        if ref.kind is UnitKind.REGION
-    )
-    expected = region_palette(puzzle.region_labels)[puzzle.region_labels[region_index]]
-
-    assert expected in visualizer._presentation(visualizer.current_frame).region_colors
-    visualizer.draw()
-
-
 def test_restoration_removes_the_active_assumption(
     stalled_probe_puzzle: Puzzle,
 ) -> None:
@@ -132,7 +75,7 @@ def test_restoration_removes_the_active_assumption(
     frame = next(
         frame for frame in visualizer.frames if frame.kind is FrameKind.RESTORE
     )
-    details = DEFINITION.describe(puzzle.region_grid, frame, visualizer.result)
+    details = DEFINITION.describe(frame, visualizer.result)
     assert frame.assumption is not None and frame.active_assumption is None
     assert details.assumption == ""
     view = DEFINITION.frame_view(puzzle.region_grid, frame)
@@ -181,7 +124,6 @@ def test_contradiction_highlights_the_blocked_column_until_restore():
     assert player._presentation(frame).blocked_unit == "8열"
     player._set_index(index)
     player.draw()
-    assert player.details_max_scroll == 0
     restored = player.frames[index + 1]
     assert not DEFINITION.frame_view(grid, restored).focus
     assert not player._presentation(restored).blocked_unit

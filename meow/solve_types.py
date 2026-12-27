@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from .model import Cell
+from .model import Cell, Puzzle, Unit
 
 
 class UnitKind(StrEnum):
@@ -20,6 +20,13 @@ class UnitKind(StrEnum):
     ROW = "row"
     COLUMN = "column"
     REGION = "region"
+
+    def units(self, puzzle: Puzzle) -> tuple[Unit, ...]:
+        if self is UnitKind.ROW:
+            return puzzle.rows
+        if self is UnitKind.COLUMN:
+            return puzzle.cols
+        return puzzle.regions
 
 
 @dataclass(frozen=True, slots=True, order=True)

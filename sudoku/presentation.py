@@ -26,7 +26,7 @@ from puzzle_common.view import (
     PlaybackDetails,
 )
 
-from .board import find_conflicting_cells, validate_grid
+from .board import _find_conflicts_in_valid_grid, validate_grid
 from .solve_types import (
     Assignment,
     ContradictionKind,
@@ -78,7 +78,7 @@ def _contradiction_message(witness: ContradictionWitness) -> str:
     raise RuntimeError("구조가 잘못된 모순 witness입니다.")
 
 
-def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
+def frame_data(frame: PlaybackFrame) -> FrameData:
     deduction = frame.deduction
     contradiction = frame.contradiction
     technique = ""
@@ -160,12 +160,13 @@ def validate_frame(grid: Grid, frame: PlaybackFrame) -> None:
 
 def editor_view(grid: Grid) -> BoardView:
     grid = validate_grid(grid)
-    conflicts = find_conflicting_cells(grid)
+    conflicts = _find_conflicts_in_valid_grid(grid)
+    empty = CellView()
 
     def cell_view(row: int, column: int) -> CellView:
         value = grid[row][column]
         if not value:
-            return CellView()
+            return empty
         conflict = (row, column) in conflicts
         return CellView(
             marks=(CellMark(text=str(value), color=RED if conflict else BLACK),),

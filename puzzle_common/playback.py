@@ -8,10 +8,10 @@ import pygame
 from .board import candidate_center, draw_board, draw_cat, draw_cross
 from .coordinates import cell_name
 from .engine import Outcome, SolveResult
-from .layout import TOUCH_SIZE, get_board_layout
+from .layout import TOUCH_SIZE, get_board_layout, window_width
 from .presentation import FrameKind, PlaybackFrame, build_frames
 from .puzzle import PuzzleDefinition
-from .runtime import next_frame
+from .runtime import browser_viewport, next_frame
 from .ui_components import (
     Button,
     draw_coordinates,
@@ -39,7 +39,7 @@ from .ui_style import (
     get_fonts,
     wrap_text,
 )
-from .view import CandidateChange, FrameData, Grid, PlaybackDetails
+from .view import BoardView, CandidateChange, Grid, PlaybackDetails
 
 _HOLD_DELAY = 0.36
 _HOLD_INTERVAL = 0.08
@@ -67,7 +67,7 @@ class PlaybackScreen:
         definition.validate_frames(grid, self._frames)
 
         self.current_step_index = 0
-        self._data_frame: PlaybackFrame | None = None
+        self._projected_frame: PlaybackFrame | None = None
         self.running = True
         self.autoplay_enabled = False
         self.autoplay_timer = 0.0
@@ -77,12 +77,15 @@ class PlaybackScreen:
         self._held_navigation_sources: dict[_NavigationSource, int] = {}
         self._repeat_remaining = _HOLD_DELAY
         self._timer_generation = 0
+        self.layout = None
         self._refresh_layout()
 
     def _refresh_layout(self) -> bool:
-        layout = get_board_layout(len(self.grid), panel_height=420)
-        if layout == getattr(self, "layout", None):
+        viewport = browser_viewport()
+        width = window_width(viewport)
+        if self.layout is not None and self.layout.window_size[0] == width:
             return False
+        layout = get_board_layout(len(self.grid), viewport, panel_height=420)
         self.layout = layout
         self.board_rect = layout.board_rect
         self.panel_rect = layout.panel_rect
@@ -102,6 +105,7 @@ class PlaybackScreen:
         self.edit_button = header_action(self.screen, self.fonts, "문제 편집")
         self.controls_top = panel.top if self.layout.stacked else panel.bottom - 160
         self.track = pygame.Rect(x, self.controls_top + 41, width, TOUCH_SIZE)
+        self._knob_path = self.track.inflate(-12, 0)
         self._scrubbing = None
         y = self.track.bottom + 2
         w = (width - 16) // 3
@@ -120,6 +124,8 @@ class PlaybackScreen:
             text_color=BLACK,
         )
         self.next_button = button(x + 2 * (w + 8), y, w, "다음")
+        self.previous_button.icon = "back"
+        self.next_button.icon = "next"
         bottom = panel.bottom - 16 if self.layout.stacked else self.controls_top - 8
         self.scroll_up_button = button(
             panel.right - 166, bottom - TOUCH_SIZE, 70, "위로"
@@ -145,16 +151,19 @@ class PlaybackScreen:
     def outcome(self) -> Outcome:
         return self.result.outcome
 
-    def _data_for(self, frame: PlaybackFrame) -> FrameData:
-        if frame is not self._data_frame:
-            self._data = self.definition.frame_data(self.grid, frame)
-            self._data_frame = frame
-        return self._data
+    def _project(self, frame: PlaybackFrame) -> tuple[BoardView, PlaybackDetails]:
+        if frame is not self._projected_frame:
+            data = self.definition.frame_data(frame)
+            view = self.definition.build_board(self.grid, frame, data)
+            if view.source is not frame.snapshot or view.size != len(self.grid):
+                raise ValueError("전달된 문제와 표시할 보드의 출처가 다릅니다.")
+            details = self.definition.build_details(frame, self.result, data)
+            self._projection = view, details
+            self._projected_frame = frame
+        return self._projection
 
     def _draw_board(self, frame: PlaybackFrame) -> None:
-        view = self.definition.build_board(self.grid, frame, self._data_for(frame))
-        if view.source is not frame.snapshot or view.size != len(self.grid):
-            raise ValueError("전달된 문제와 표시할 보드의 출처가 다릅니다.")
+        view, _ = self._project(frame)
         draw_board(self.screen, self.layout, view, self.fonts)
         focus = [None, None]
         if len(view.focus) == view.size:
@@ -171,7 +180,8 @@ class PlaybackScreen:
         )
 
     def _presentation(self, frame: PlaybackFrame) -> PlaybackDetails:
-        return self.definition.build_details(frame, self.result, self._data_for(frame))
+        _, details = self._project(frame)
+        return details
 
     def _status_badge(self) -> tuple[str, Color, Color]:
         if self.outcome is Outcome.UNIQUE:
@@ -209,8 +219,7 @@ class PlaybackScreen:
     def _draw_controls(self) -> None:
         panel = self.panel_rect
         fonts = self.fonts
-        x, top = panel.left + 18, self.controls_top
-        right = panel.right - 18
+        x, right, top = self.track.left, self.track.right, self.controls_top
         draw_panel(self.screen, panel)
 
         divider = self.next_button.rect.bottom + 10 if self.layout.stacked else top
@@ -228,29 +237,8 @@ class PlaybackScreen:
         badge.topright = right, top + 14
         pygame.draw.rect(self.screen, background, badge, border_radius=7)
         self.screen.blit(glyphs, glyphs.get_rect(center=badge.center))
-        track = self.track
+        self._draw_track()
 
-        def step_x(index):
-            return (
-                track.left
-                + 6
-                + round((track.width - 12) * index / max(1, self.frame_count - 1))
-            )
-
-        knob = step_x(self.current_step_index)
-        for end, ink in ((track.right, EDGE), (knob, LILAC)):
-            bar = (track.left, track.centery - 3, end - track.left, 6)
-            pygame.draw.rect(self.screen, ink, bar, border_radius=3)
-        last = track.left
-        for index in self._checkpoints:
-            at = step_x(index)
-            if at - last >= 10 and abs(knob - at) > 10:
-                pygame.draw.circle(self.screen, WHITE, (at, track.centery), 3)
-                last = at
-        pygame.draw.circle(self.screen, LILAC, (knob, track.centery), 8)
-
-        self.previous_button.icon = "back"
-        self.next_button.icon = "next"
         self.previous_button.enabled = self.current_step_index > 0
         self.next_button.enabled = self.current_step_index < self.frame_count - 1
         if self.autoplay_enabled:
@@ -261,6 +249,24 @@ class PlaybackScreen:
             self.play_button.text, self.play_button.icon = "다시 재생", ""
         for button in (self.previous_button, self.play_button, self.next_button):
             button.draw(self.screen)
+
+    def _step_x(self, index: int) -> int:
+        path = self._knob_path
+        return path.left + round(path.width * index / (self.frame_count - 1))
+
+    def _draw_track(self) -> None:
+        track = self.track
+        knob = self._step_x(self.current_step_index)
+        for end, ink in ((track.right, EDGE), (knob, LILAC)):
+            bar = (track.left, track.centery - 3, end - track.left, 6)
+            pygame.draw.rect(self.screen, ink, bar, border_radius=3)
+        last = track.left
+        for index in self._checkpoints:
+            at = self._step_x(index)
+            if at - last >= 10 and abs(knob - at) > 10:
+                pygame.draw.circle(self.screen, WHITE, (at, track.centery), 3)
+                last = at
+        pygame.draw.circle(self.screen, LILAC, (knob, track.centery), 8)
 
     def _draw_panel(self, frame: PlaybackFrame) -> None:
         self._draw_controls()
@@ -529,11 +535,11 @@ class PlaybackScreen:
             self.details_max_scroll, max(0, self.details_scroll + offset)
         )
 
-    def _navigate(self, offset: int) -> bool:
+    def _navigate_to(self, index: int) -> bool:
         old = self.current_step_index
         self.autoplay_enabled = False
         self.autoplay_timer = 0.0
-        self._set_index(old + offset)
+        self._set_index(index)
         return self.current_step_index != old
 
     def _set_index(self, index: int) -> None:
@@ -555,7 +561,7 @@ class PlaybackScreen:
             self._held_navigation_sources[source] = direction
             self._repeat_remaining = _HOLD_DELAY
             self._timer_generation += 1
-            self._navigate(direction)
+            self._navigate_to(self.current_step_index + direction)
 
     def _release_navigation(self, source: _NavigationSource) -> None:
         if source == self._scrubbing:
@@ -575,7 +581,8 @@ class PlaybackScreen:
             return False
         count = 1 + int((1e-10 - self._repeat_remaining) / _HOLD_INTERVAL)
         self._repeat_remaining += count * _HOLD_INTERVAL
-        return self._navigate(count * held[next(reversed(held))])
+        direction = held[next(reversed(held))]
+        return self._navigate_to(self.current_step_index + count * direction)
 
     def _update_autoplay(self, elapsed: float) -> bool:
         if not self.autoplay_enabled:
@@ -599,9 +606,7 @@ class PlaybackScreen:
         elif key in (pygame.K_HOME, pygame.K_END):
             self._held_navigation_sources.clear()
             self._timer_generation += 1
-            self._navigate(
-                -self.frame_count if key == pygame.K_HOME else self.frame_count
-            )
+            self._navigate_to(0 if key == pygame.K_HOME else self.frame_count - 1)
         elif key == pygame.K_SPACE:
             self._toggle_autoplay()
         elif key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN):
@@ -611,11 +616,14 @@ class PlaybackScreen:
         return None
 
     def _seek(self, x: int) -> None:
-        ratio = (x - self.track.left - 6) / (self.track.width - 12)
-        self._navigate(round(ratio * (self.frame_count - 1)) - self.current_step_index)
+        path = self._knob_path
+        ratio = (x - path.left) / path.width
+        self._navigate_to(round(ratio * (self.frame_count - 1)))
 
     def _press_at(self, pos: tuple[int, int], source: _NavigationSource) -> str | None:
         if self.track.collidepoint(pos):
+            if self._scrubbing is not None and self._scrubbing != source:
+                return None
             self._held_navigation_sources.clear()
             self._scrubbing = source
             self._seek(pos[0])
@@ -647,29 +655,30 @@ class PlaybackScreen:
                 action = self._handle_keydown(event)
             elif kind == pygame.KEYUP:
                 self._release_navigation(("key", event.key))
-            elif kind == pygame.MOUSEMOTION and self._scrubbing == ("mouse", 1):
-                self._seek(event.pos[0])
-            elif kind == pygame.FINGERMOTION and self._scrubbing == (
-                "finger",
-                event.finger_id,
-            ):
-                self._seek(round(event.x * self.screen.get_width()))
             elif kind == pygame.WINDOWFOCUSLOST:
                 self._scrubbing = None
                 self._held_navigation_sources.clear()
             elif kind == pygame.MOUSEWHEEL:
                 self._scroll_details(-3 * event.y)
-            elif kind == pygame.MOUSEBUTTONDOWN and not getattr(event, "touch", False):
-                if event.button == 1:
-                    action = self._press_at(event.pos, ("mouse", 1))
-            elif kind == pygame.MOUSEBUTTONUP and not getattr(event, "touch", False):
-                self._release_navigation(("mouse", event.button))
             elif kind == pygame.FINGERDOWN:
                 width, height = self.screen.get_size()
                 pos = int(event.x * width), int(event.y * height)
                 action = self._press_at(pos, ("finger", event.finger_id))
-            elif kind == pygame.FINGERUP:
-                self._release_navigation(("finger", event.finger_id))
+            elif kind in (pygame.FINGERMOTION, pygame.FINGERUP):
+                source = ("finger", event.finger_id)
+                if self._scrubbing == source and hasattr(event, "x"):
+                    self._seek(round(event.x * self.screen.get_width()))
+                if kind == pygame.FINGERUP:
+                    self._release_navigation(source)
+            elif not getattr(event, "touch", False):
+                if kind == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    action = self._press_at(event.pos, ("mouse", 1))
+                elif kind in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP):
+                    source = ("mouse", getattr(event, "button", 1))
+                    if self._scrubbing == source and hasattr(event, "pos"):
+                        self._seek(event.pos[0])
+                    if kind == pygame.MOUSEBUTTONUP:
+                        self._release_navigation(source)
             if action:
                 return action
         return None

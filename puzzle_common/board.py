@@ -1,6 +1,7 @@
 """The single renderer for immutable puzzle board projections."""
 
 import colorsys
+from bisect import bisect_right
 from functools import cache, lru_cache
 
 import pygame
@@ -17,25 +18,21 @@ from .ui_style import (
     Fonts,
     draw_grid_lines,
 )
-from .view import BoardView, Cell
+from .view import BoardView, Cell, CellMark
 
 
 @cache
-def region_palette(labels: tuple[str, ...]) -> dict[str, Color]:
-    """Return stable, distinct pastel colors for an arbitrary region count."""
+def _region_color(index: int) -> Color:
+    hue = (index * 137.508 + 8.0) % 360.0
+    saturation = 0.25 + (index % 3) * 0.035
+    value = 0.97 - (index % 2) * 0.025
+    rgb = colorsys.hsv_to_rgb(hue / 360.0, saturation, value)
+    return tuple(round(channel * 255) for channel in rgb)
 
-    palette: dict[str, Color] = {}
-    for index, label in enumerate(labels):
-        hue = ((index * 137.508) + 8.0) % 360.0
-        saturation = 0.25 + (index % 3) * 0.035
-        value = 0.97 - (index % 2) * 0.025
-        red, green, blue = colorsys.hsv_to_rgb(hue / 360.0, saturation, value)
-        palette[label] = (
-            round(red * 255),
-            round(green * 255),
-            round(blue * 255),
-        )
-    return palette
+
+def region_palette(labels: tuple[str, ...]) -> dict[str, Color]:
+    """Cache colors by position without retaining user-entered labels."""
+    return {label: _region_color(i) for i, label in enumerate(labels)}
 
 
 @lru_cache(maxsize=64)
@@ -99,14 +96,42 @@ def candidate_center(rect: pygame.Rect, slot: int) -> tuple[int, int]:
 def _fit_text(text: str, font: pygame.font.Font, width: int) -> str:
     if len(text) == 1 or font.size(text)[0] <= width:
         return text
-    low, high = 0, len(text)
-    while low < high:
-        middle = (low + high + 1) // 2
-        if font.size(text[:middle] + "…")[0] <= width:
-            low = middle
-        else:
-            high = middle - 1
-    return text[:low] + "…" if low else ""
+    count = bisect_right(
+        range(1, len(text) + 1), width, key=lambda n: font.size(text[:n] + "…")[0]
+    )
+    return text[:count] + "…" if count else ""
+
+
+def _draw_mark(
+    screen: pygame.Surface, rect: pygame.Rect, mark: CellMark, fonts: Fonts
+) -> None:
+    if mark.slot is not None:
+        x, y = candidate_center(rect, mark.slot)
+        digit = fonts.candidate.render(mark.text, True, mark.color)
+        screen.blit(digit, digit.get_rect(center=(x, y)))
+        if mark.struck:
+            half = min(5, rect.width // 6 - 1)
+            pygame.draw.line(screen, mark.color, (x - half, y), (x + half, y), 2)
+    elif mark.kind == "cat":
+        draw_cat(screen, rect, mark.color)
+    elif mark.kind == "cross":
+        draw_cross(screen, rect, mark.color)
+    elif mark.text:
+        max_width, max_height = max(1, rect.width - 5), max(1, rect.height - 4)
+        font = (
+            fonts.candidate if fonts.number.get_height() > max_height else fonts.number
+        )
+        text = _fit_text(mark.text, font, max_width)
+        if not font.size(text)[0]:
+            return
+        rendered = font.render(text, True, mark.color)
+        width, height = rendered.get_size()
+        scale = min(1, max_width / max(1, width), max_height / max(1, height))
+        if scale < 1:
+            rendered = pygame.transform.smoothscale(
+                rendered, (max(1, round(width * scale)), max(1, round(height * scale)))
+            )
+        screen.blit(rendered, rendered.get_rect(center=rect.center))
 
 
 def draw_board(
@@ -123,6 +148,7 @@ def draw_board(
         raise ValueError("선택한 셀이 보드 밖에 있습니다.")
     if layout.board_rect.size != (view.size * layout.cell_size,) * 2:
         raise ValueError("보드 표시와 레이아웃 크기가 일치해야 합니다.")
+    overlay = None
     for row_index, row in enumerate(view.cells):
         for column, cell in enumerate(row):
             rect = layout.cell_rect((row_index, column))
@@ -141,49 +167,12 @@ def draw_board(
                     background = (202, 191, 255)
             pygame.draw.rect(screen, background, rect)
             for color in cell.highlights:
-                overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
+                if overlay is None:
+                    overlay = pygame.Surface(rect.size, pygame.SRCALPHA)
                 overlay.fill(color)
                 screen.blit(overlay, rect.topleft)
             for mark in cell.marks:
-                if mark.slot is not None:
-                    x, y = candidate_center(rect, mark.slot)
-                    digit = fonts.candidate.render(mark.text, True, mark.color)
-                    screen.blit(digit, digit.get_rect(center=(x, y)))
-                    if mark.struck:
-                        half = min(5, rect.width // 6 - 1)
-                        pygame.draw.line(
-                            screen, mark.color, (x - half, y), (x + half, y), 2
-                        )
-                    continue
-                if mark.kind == "cat":
-                    draw_cat(screen, rect, mark.color)
-                elif mark.kind == "cross":
-                    draw_cross(screen, rect, mark.color)
-                elif mark.text:
-                    font = (
-                        fonts.candidate
-                        if fonts.number.get_height() > rect.height - 4
-                        else fonts.number
-                    )
-                    text = _fit_text(mark.text, font, max(1, rect.width - 5))
-                    if not font.size(text)[0]:
-                        continue
-                    rendered = font.render(text, True, mark.color)
-                    width, height = rendered.get_size()
-                    scale = min(
-                        1,
-                        max(1, rect.width - 5) / max(1, width),
-                        max(1, rect.height - 4) / max(1, height),
-                    )
-                    if scale < 1:
-                        rendered = pygame.transform.smoothscale(
-                            rendered,
-                            (
-                                max(1, round(width * scale)),
-                                max(1, round(height * scale)),
-                            ),
-                        )
-                    screen.blit(rendered, rendered.get_rect(center=rect.center))
+                _draw_mark(screen, rect, mark, fonts)
             if cell.outline is not None:
                 pygame.draw.rect(screen, cell.outline, rect.inflate(-4, -4), width=3)
     draw_boundaries(screen, layout.board_rect, view)

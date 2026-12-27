@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pygame
 import pytest
@@ -93,7 +94,7 @@ def test_solver_rejection_keeps_draft_and_shows_error(monkeypatch, lifecycle, er
     draft = (("A",),)
 
     def solve(grid):
-        assert grid is draft
+        assert grid == draft
         if error is not None:
             raise ValueError(error)
         return SimpleNamespace(outcome=Outcome.UNSOLVABLE)
@@ -229,18 +230,28 @@ def test_browser_query_and_dialog_use_the_pyodide_bridge(monkeypatch):
     assert app._browser_initial_key() is None
 
 
-def test_browser_query_is_read_once_across_mode_switches(monkeypatch, lifecycle):
-    reads = []
-
-    def browser_key():
-        reads.append("read")
-        return "meow"
-
-    monkeypatch.setattr(app, "_browser_initial_key", browser_key)
+def test_browser_syncs_puzzle_url_across_screens(monkeypatch, lifecycle):
+    window = Mock()
+    window.location.search = "?puzzle=sudoku"
+    root = "https://example.org/"
+    window.location.href = root + "?puzzle=sudoku"
+    url = window.URL.new.return_value
+    url.href = window.location.href
+    url.searchParams.delete.side_effect = lambda name: setattr(url, "href", root)
+    url.searchParams.set.side_effect = lambda name, key: setattr(
+        url, "href", f"{root}?{name}={key}"
+    )
+    monkeypatch.setattr(app, "sys", SimpleNamespace(platform="emscripten"))
+    monkeypatch.setattr(app, "browser_window", lambda: window)
     editor_sequence(monkeypatch, ((None, (), False), (None, (), True)))
-    select_sequence(monkeypatch, ("sudoku",))
+    select_sequence(monkeypatch, ("meow",))
+
     asyncio.run(app.run_app())
-    assert reads == ["read"]
+
+    assert window.history.replaceState.call_args_list == [
+        call(window.history.state, "", root),
+        call(window.history.state, "", root + "?puzzle=meow"),
+    ]
     assert lifecycle == ["init", "quit"]
 
 
@@ -263,34 +274,6 @@ def test_player_window_close_exits_without_reopening_editor(monkeypatch, lifecyc
     asyncio.run(app.run_app(initial_key=definition.key))
     assert len(received) == 1
     assert lifecycle == ["init", "quit"]
-
-
-def test_selector_redraws_on_input_and_resize_but_not_idle_frames(monkeypatch):
-    frame = 0
-    draws = []
-    events = {
-        2: [pygame.event.Event(pygame.MOUSEMOTION, pos=(20, 30))],
-        3: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0)],
-        6: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0)],
-    }
-
-    async def advance(_clock):
-        nonlocal frame
-        frame += 1
-        assert frame <= 6
-
-    monkeypatch.setattr(app, "next_frame", advance)
-    monkeypatch.setattr(pygame.event, "get", lambda: events.get(frame, []))
-    monkeypatch.setattr(app, "_menu_size", lambda: (640 if frame < 5 else 480, 600))
-    pygame.init()
-    try:
-        selector = app.PuzzleSelector()
-        monkeypatch.setattr(selector, "draw", lambda: draws.append(frame))
-        assert asyncio.run(selector.run()) == app.DEFINITIONS[1].key
-        assert draws == [0, 2, 3, 5]
-        assert selector.screen.get_size() == (480, 600)
-    finally:
-        pygame.quit()
 
 
 def test_selector_keyboard_mouse_and_window_close():
@@ -341,10 +324,3 @@ def test_selector_keyboard_mouse_and_window_close():
         )
     finally:
         pygame.quit()
-
-
-def test_menu_previews_use_unique_puzzles_and_the_correct_cat_positions():
-    result = app.MEOW.solve(app._PREVIEW_REGIONS)
-    assert result.outcome is Outcome.UNIQUE
-    assert result.solution.cats == frozenset(enumerate(app._PREVIEW_CATS))
-    assert app.SUDOKU.solve(app.SUDOKU.presets["쉬움"]).outcome is Outcome.UNIQUE

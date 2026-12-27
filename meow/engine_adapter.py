@@ -80,13 +80,10 @@ class MeowDomain:
         return find_next_deduction(snapshot)
 
     def apply_deduction(self, state: LogicState, deduction: Deduction) -> None:
-        changed = False
         for cell in deduction.placements:
-            changed = state.place_cat(cell) or changed
+            state.place_cat(cell)
         for cell in deduction.exclusions:
-            changed = state.exclude(cell) or changed
-        if not changed:
-            raise RuntimeError("finder가 상태를 바꾸지 않는 추론을 반환했습니다.")
+            state.exclude(cell)
 
     def probe_candidates(self, snapshot: LogicSnapshot) -> tuple[Cell, ...]:
         return tuple(score.cell for score in _rank_probe_candidates(snapshot))

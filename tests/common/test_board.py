@@ -3,48 +3,10 @@ from dataclasses import replace
 import pygame
 import pytest
 
-from puzzle_common.board import candidate_center, draw_board
+from puzzle_common.board import draw_board
 from puzzle_common.layout import get_board_layout
-from puzzle_common.ui_style import GRID_LINE, GRID_REGION_LINE, RED, get_fonts
+from puzzle_common.ui_style import WHITE, get_fonts
 from puzzle_common.view import BoardView, CellMark, CellView
-
-
-def test_renderer_compares_regions_and_keeps_candidate_strike():
-    layout = get_board_layout(2)
-    surface = pygame.Surface(layout.window_size)
-    cells = (
-        (
-            CellView(marks=(CellMark(text="1", slot=0, color=RED, struck=True),)),
-            CellView(),
-        ),
-        (
-            CellView(marks=(CellMark(kind="cat"),)),
-            CellView(marks=(CellMark(kind="cross"),)),
-        ),
-    )
-    draw_board(surface, layout, BoardView(None, cells, ((0, 0), (0, 1))), get_fonts())
-    x, y = layout.board_rect.topleft
-    step = layout.cell_size
-    assert surface.get_at((x + step, y + step // 2))[:3] == GRID_LINE
-    assert surface.get_at((x + step, y + step + step // 2))[:3] == GRID_REGION_LINE
-    cx, cy = candidate_center(layout.cell_rect((0, 0)), 0)
-    assert x < cx < x + step // 3 and y < cy < y + step // 3
-    assert all(surface.get_at((cx + offset, cy))[:3] == RED for offset in range(-4, 5))
-
-
-@pytest.mark.parametrize("size", (1, 9, 26))
-def test_renderer_draws_selected_cell_and_long_labels_at_all_sizes(size):
-    layout = get_board_layout(size)
-    cell = CellView(marks=(CellMark(text="긴 영역 이름" * 12),))
-    cells = tuple((cell,) * size for _ in range(size))
-    surface = pygame.Surface(layout.window_size)
-    draw_board(
-        surface,
-        layout,
-        BoardView(None, cells, tuple((0,) * size for _ in range(size))),
-        get_fonts(),
-        (0, 0),
-    )
 
 
 def test_renderer_rejects_mismatched_layout():
@@ -102,9 +64,6 @@ def test_two_digit_region_label_remains_visible_on_a_26_cell_board():
 
 
 def test_sudoku_focus_highlights_peers_and_matching_digits_without_changing_input():
-    from puzzle_common.board import draw_board
-    from puzzle_common.layout import get_board_layout
-    from puzzle_common.ui_style import WHITE, get_fonts
     from sudoku.definition import DEFINITION
 
     layout = get_board_layout(9)

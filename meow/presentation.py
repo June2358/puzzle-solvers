@@ -26,7 +26,7 @@ PROBE_DESCRIPTION = (
 )
 
 
-def frame_data(grid: Grid, frame: PlaybackFrame) -> FrameData:
+def frame_data(frame: PlaybackFrame) -> FrameData:
     snapshot = frame.snapshot
     puzzle = snapshot.puzzle
     deduction = frame.deduction
@@ -94,27 +94,17 @@ def validate_frame(grid: Grid, frame: PlaybackFrame) -> None:
         frame.snapshot.puzzle.validate_cell(frame.assumption)
 
 
-def _palette(grid: Grid):
+def editor_view(grid: Grid) -> BoardView:
+    grid = normalize_draft(grid)
     labels = tuple(
         dict.fromkeys(label for row in grid for label in row if label is not None)
     )
-    return region_palette(labels)
-
-
-def editor_view(grid: Grid) -> BoardView:
-    grid = normalize_draft(grid)
-    palette = _palette(grid)
-    cells = tuple(
-        tuple(
-            CellView(
-                background=palette[label], marks=(CellMark(text=label, color=BLACK),)
-            )
-            if label is not None
-            else CellView()
-            for label in row
+    by_label: dict[str | None, CellView] = {None: CellView()}
+    for label, color in region_palette(labels).items():
+        by_label[label] = CellView(
+            background=color, marks=(CellMark(text=label, color=BLACK),)
         )
-        for row in grid
-    )
+    cells = tuple(tuple(by_label[label] for label in row) for row in grid)
     return BoardView(grid, cells, grid)
 
 
@@ -129,25 +119,19 @@ def frame_view(grid: Grid, frame: PlaybackFrame, data: FrameData) -> BoardView:
         removed.update(focus)
     elif frame.deduction and len(frame.deduction.evidence_units) == 1:
         ref = frame.deduction.evidence_units[0]
-        puzzle = frame.snapshot.puzzle
-        focus = {
-            UnitKind.ROW: puzzle.rows,
-            UnitKind.COLUMN: puzzle.cols,
-            UnitKind.REGION: puzzle.regions,
-        }[ref.kind][ref.index]
+        focus = ref.kind.units(frame.snapshot.puzzle)[ref.index]
 
     def cell_view(cell: Cell) -> CellView:
         r, c = cell
-        status = frame.snapshot.status_grid[r][c]
         marks = ()
-        if status is CellState.CAT:
+        if data.values[r][c]:
             color = ACCENT if cell in placed else (30, 38, 68)
             marks = (
                 CellMark(
                     kind="cat", text="1", color=ORANGE if cell == active else color
                 ),
             )
-        elif status is CellState.EXCLUDED and not finished:
+        elif cell in data.excluded and not finished:
             marks = (CellMark(kind="cross", color=RED if cell in removed else GRAY),)
         return CellView(
             background=palette[grid[r][c]],

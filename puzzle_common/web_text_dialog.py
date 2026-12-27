@@ -9,7 +9,6 @@ from .runtime import browser_window
 _OVERLAY_ID = "puzzle-text-dialog-overlay"
 _TEXTAREA_ID = "puzzle-text-dialog-textarea"
 _ERROR_ID = "puzzle-text-dialog-error"
-_KEYBOARD_EVENTS = ("keydown", "keypress", "keyup")
 
 
 class WebTextDialogError(RuntimeError):
@@ -30,19 +29,13 @@ def is_web_runtime() -> bool:
     return sys.platform == "emscripten"
 
 
-def _browser_document():  # noqa: ANN202
+def _browser_document():
     try:
         return browser_window().document
     except (AttributeError, ImportError) as exc:
         raise WebTextDialogError(
             "브라우저의 텍스트 입력 기능을 사용할 수 없습니다."
         ) from exc
-
-
-def _browser_event_proxy(callback):  # noqa: ANN202
-    from pyodide.ffi import create_proxy
-
-    return create_proxy(callback)
 
 
 class WebTextDialog:
@@ -60,9 +53,6 @@ class WebTextDialog:
         self._overlay = None
         self._textarea = None
         self._error = None
-        self._focusable = []
-        self._keyboard_target = None
-        self._keyboard_proxy = None
         try:
             self._build(title, description, text, editable)
         except Exception as exc:
@@ -121,7 +111,7 @@ class WebTextDialog:
         textarea = self._document.createElement("textarea")
         self._textarea = textarea
         textarea.id = _TEXTAREA_ID
-        textarea.rows = 10 if not editable else 7
+        textarea.rows = 7 if editable else 10
         textarea.setAttribute(
             "aria-describedby", f"puzzle-text-dialog-help {_ERROR_ID}"
         )
@@ -146,7 +136,6 @@ class WebTextDialog:
         if not editable:
             textarea.setAttribute("readonly", "")
         card.appendChild(textarea)
-        self._focusable.append(textarea)
 
         error = self._document.createElement("p")
         self._error = error
@@ -161,7 +150,7 @@ class WebTextDialog:
         controls.style.cssText = (
             "display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;"
         )
-        controls.appendChild(self._button("닫기" if not editable else "취소", "cancel"))
+        controls.appendChild(self._button("취소" if editable else "닫기", "cancel"))
         if editable:
             controls.appendChild(self._button("불러오기", "submit", primary=True))
         else:
@@ -170,16 +159,12 @@ class WebTextDialog:
 
         overlay.appendChild(card)
         self._document.body.appendChild(overlay)
-        self._keyboard_target = self._document.defaultView
-        self._keyboard_proxy = _browser_event_proxy(self._handle_keyboard_event)
-        for name in _KEYBOARD_EVENTS:
-            self._keyboard_target.addEventListener(name, self._keyboard_proxy, True)
         textarea.focus()
         if not editable:
             textarea.select()
             textarea.scrollTop = 0
 
-    def _button(self, label: str, action: str, *, primary: bool = False):  # noqa: ANN202
+    def _button(self, label: str, action: str, *, primary: bool = False):
         button = self._document.createElement("button")
         button.type = "button"
         button.dataset.action = action
@@ -191,41 +176,9 @@ class WebTextDialog:
             f"border:1px solid #454f68;border-radius:9px;background:{background};"
             f"color:{color};font:600 16px system-ui,sans-serif;touch-action:manipulation;"
         )
-        if action != "copy":
-            button.setAttribute(
-                "onclick",
-                f"document.getElementById('{_OVERLAY_ID}').dataset.action='{action}'",
-            )
-        else:
+        if action == "copy":
             button.setAttribute("aria-live", "polite")
-        self._focusable.append(button)
         return button
-
-    def _handle_keyboard_event(self, event) -> None:
-        # Keep modal keys out of SDL while preserving native text editing.
-        event.stopImmediatePropagation()
-        if event.isComposing:
-            return
-        key = str(event.key)
-        button = event.target in self._focusable[1:]
-        if key not in ("Tab", "Escape") and not (button and key in ("Enter", " ")):
-            return
-        event.preventDefault()
-        if event.type != "keydown":
-            return
-        if key == "Tab":
-            try:
-                index = self._focusable.index(self._document.activeElement)
-            except ValueError:
-                index = 0 if event.shiftKey else -1
-            step = -1 if event.shiftKey else 1
-            self._focusable[(index + step) % len(self._focusable)].focus()
-        elif key == "Escape":
-            self._overlay.dataset.action = "cancel"
-        elif event.target.dataset.action == "copy":
-            event.target.click()
-        else:
-            self._overlay.dataset.action = event.target.dataset.action
 
     def poll(self) -> WebTextDialogResult | None:
         """Return one submit/cancel action without closing a submitted dialog."""
@@ -287,19 +240,5 @@ class WebTextDialog:
     def _remove_overlay(self) -> None:
         overlay = self._overlay
         self._overlay = self._textarea = self._error = None
-        self._focusable.clear()
-        try:
-            self._remove_keyboard_handlers()
-        finally:
-            if overlay is not None:
-                overlay.remove()
-
-    def _remove_keyboard_handlers(self) -> None:
-        proxy = self._keyboard_proxy
-        if proxy is None:
-            return
-        for name in _KEYBOARD_EVENTS:
-            self._keyboard_target.removeEventListener(name, proxy, True)
-        proxy.destroy()
-        self._keyboard_proxy = None
-        self._keyboard_target = None
+        if overlay is not None:
+            overlay.remove()

@@ -12,7 +12,7 @@ from .board import draw_boundaries, draw_cat
 from .drafts import load_drafts, save_draft
 from .engine import Outcome
 from .input_dialog import InputDialog
-from .layout import get_board_layout
+from .layout import WINDOW_HEIGHT, window_width
 from .playback import PlaybackScreen
 from .runtime import browser_viewport, browser_window, next_frame
 from .ui_components import Button, draw_logo
@@ -38,8 +38,8 @@ UNSOLVABLE_MESSAGE = (
 
 def _menu_size() -> tuple[int, int]:
     viewport = browser_viewport()
-    width, height = get_board_layout(9, viewport).window_size
-    return width, max(400, min(700, viewport[1])) if viewport else height
+    height = max(400, min(WINDOW_HEIGHT, viewport[1])) if viewport else WINDOW_HEIGHT
+    return window_width(viewport), height
 
 
 class PuzzleSelector:
@@ -52,10 +52,10 @@ class PuzzleSelector:
         )
         self.selected = 0
         self.keyboard_focus = False
-        self._resize()
+        self._resize(_menu_size())
 
-    def _resize(self) -> None:
-        self.screen = configure_display(_menu_size(), "퍼즐 솔버")
+    def _resize(self, size: tuple[int, int]) -> None:
+        self.screen = configure_display(size, "퍼즐 솔버")
         width, height = self.screen.get_size()
         self.compact = width < 640 or height < 520
         self.fonts = get_fonts(number_size=10 if self.compact else 19)
@@ -199,9 +199,10 @@ class PuzzleSelector:
         self.draw()
         while True:
             await next_frame(clock)
-            resized = self.screen.get_size() != _menu_size()
+            size = _menu_size()
+            resized = self.screen.get_size() != size
             if resized:
-                self._resize()
+                self._resize(size)
             events = pygame.event.get()
             action = self._handle_events(events)
             if action is not None:
@@ -219,6 +220,19 @@ def _browser_initial_key() -> str | None:
     return key if any(definition.key == key for definition in DEFINITIONS) else None
 
 
+def _set_browser_puzzle(key: str | None) -> None:
+    if sys.platform != "emscripten":
+        return
+    window = browser_window()
+    url = window.URL.new(window.location.href)
+    if key is None:
+        url.searchParams.delete("puzzle")
+    else:
+        url.searchParams.set("puzzle", key)
+    if url.href != window.location.href:
+        window.history.replaceState(window.history.state, "", url.href)
+
+
 async def run_app(initial_key: str | None = None) -> None:
     definitions = {definition.key: definition for definition in DEFINITIONS}
     if initial_key is not None and initial_key not in definitions:
@@ -229,16 +243,13 @@ async def run_app(initial_key: str | None = None) -> None:
     try:
         pygame.key.stop_text_input()
         while True:
+            _set_browser_puzzle(key)
             if key is None:
                 key = await PuzzleSelector().run()
                 if key is None:
                     return
+                continue
             definition = definitions[key]
-            if sys.platform == "emscripten":
-                window = browser_window()
-                url = window.URL.new(window.location.href)
-                url.searchParams.set("puzzle", key)
-                window.history.replaceState(window.history.state, "", url.href)
             editor = InputDialog(definition, drafts.get(key))
             while (grid := await editor.run()) is not None:
                 try:

@@ -21,19 +21,17 @@ class PuzzleDefinition:
     normalize: Callable[[object], Grid]
     parse: Callable[[str], Grid]
     solve: Callable[[Grid], SolveResult]
-    frame_data: Callable[[Grid, PlaybackFrame], FrameData]
+    frame_data: Callable[[PlaybackFrame], FrameData]
     validate_frame: Callable[[Grid, PlaybackFrame], None]
     editor_view: Callable[[Grid], BoardView]
     build_board: Callable[[Grid, PlaybackFrame, FrameData], BoardView]
     build_details: Callable[[PlaybackFrame, SolveResult, FrameData], PlaybackDetails]
 
     def frame_view(self, grid: Grid, frame: PlaybackFrame) -> BoardView:
-        return self.build_board(grid, frame, self.frame_data(grid, frame))
+        return self.build_board(grid, frame, self.frame_data(frame))
 
-    def describe(
-        self, grid: Grid, frame: PlaybackFrame, result: SolveResult
-    ) -> PlaybackDetails:
-        return self.build_details(frame, result, self.frame_data(grid, frame))
+    def describe(self, frame: PlaybackFrame, result: SolveResult) -> PlaybackDetails:
+        return self.build_details(frame, result, self.frame_data(frame))
 
     def validate_frames(self, grid: Grid, frames: tuple[PlaybackFrame, ...]) -> None:
         grid = self.normalize(grid)

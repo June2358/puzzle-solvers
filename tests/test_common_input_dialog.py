@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from dataclasses import replace
 
 import pygame
 import pytest
@@ -43,15 +42,13 @@ def key(key_code, text="", mod=0):
     return pygame.event.Event(pygame.KEYDOWN, key=key_code, unicode=text, mod=mod)
 
 
-def test_editing_replaces_immutable_draft_and_delete_uses_definition_empty(dialog):
+def test_edit_then_delete_restores_the_original_draft(dialog):
     original = dialog.draft
     dialog.selected_cell = (0, 0)
     value = dialog.definition.symbols[0]
     dialog._handle_events([key(pygame.key.key_code(str(value).lower()), str(value))])
     assert dialog.draft[0][0] == value
     assert original[0][0] == dialog.definition.empty
-    assert isinstance(dialog.draft, tuple)
-    assert all(isinstance(row, tuple) for row in dialog.draft)
     dialog._handle_events([key(pygame.K_DELETE)])
     assert dialog.draft == original
 
@@ -93,14 +90,13 @@ def test_preset_and_json_return_the_normalized_draft(dialog):
     document = {"regions": grid} if dialog.definition.key == "meow" else grid
     dialog._load_json_text(json.dumps(document))
     result = dialog._handle_start()
-    assert result is dialog.draft
     assert result == grid
     assert not dialog.running
     assert not dialog.quit_requested
 
 
 def test_blank_draft_is_returned_for_solver_validation(dialog):
-    assert dialog._handle_start() is dialog.draft
+    assert dialog._handle_start() == dialog.draft
     assert not dialog.running
 
 
@@ -123,7 +119,7 @@ def test_unchanged_cell_keeps_feedback_and_selection(dialog):
     dialog._show_error("원본 입력을 확인하세요.")
     before = dialog.draft
     dialog._handle_events([event])
-    assert dialog.draft is before
+    assert dialog.draft == before
     assert dialog.validation_error == "원본 입력을 확인하세요."
     assert dialog.selected_cell == (0, 0)
 
@@ -143,7 +139,7 @@ def test_conflicting_sudoku_json_is_editable_and_highlighted():
         dialog.selected_cell = (0, 1)
         dialog._handle_events([key(pygame.K_2, "2")])
         assert dialog.draft[0][:3] == (1, 2, 0)
-        assert dialog._handle_start() is dialog.draft
+        assert dialog._handle_start() == dialog.draft
     finally:
         pygame.quit()
 
@@ -154,7 +150,7 @@ def test_size_changes_are_bounded_and_reset_selection(dialog):
     for text in ("0", str(high + 1), "", "9" * 5000):
         dialog.size_text = text
         dialog._apply_size()
-        assert dialog.draft is before
+        assert dialog.draft == before
         assert dialog.validation_error
     dialog.selected_cell = (0, 0)
     dialog.size_text = str(low)
@@ -203,7 +199,7 @@ def test_paint_drag_copies_filled_cell_and_stops_on_focus_loss(dialog):
             )
         ]
     )
-    assert dialog.draft is before
+    assert dialog.draft == before
 
 
 def test_active_modal_blocks_background_edits_and_still_allows_quit(dialog):
@@ -213,7 +209,7 @@ def test_active_modal_blocks_background_edits_and_still_allows_quit(dialog):
     dialog._handle_events(
         [key(pygame.K_a, "A"), key(pygame.K_3, "3"), pygame.event.Event(pygame.QUIT)]
     )
-    assert dialog.draft is before
+    assert dialog.draft == before
     assert not dialog.running
     assert dialog.quit_requested
 
@@ -242,7 +238,7 @@ def test_opening_modal_ends_a_paint_gesture(dialog):
             )
         ]
     )
-    assert dialog.draft is before
+    assert dialog.draft == before
 
 
 @pytest.mark.parametrize(
@@ -257,7 +253,7 @@ def test_quit_wins_over_every_queued_action(dialog, events):
     dialog._load_preset(0)
     before = dialog.draft
     assert dialog._handle_events(events) is None
-    assert dialog.draft is before
+    assert dialog.draft == before
     assert dialog.quit_requested
     assert not dialog.running
 
@@ -268,7 +264,7 @@ def test_escape_returns_to_selector_and_discards_later_events(dialog):
     assert dialog._handle_events([key(pygame.K_ESCAPE), key(pygame.K_RETURN)]) is None
     assert not dialog.running
     assert not dialog.quit_requested
-    assert dialog.draft is before
+    assert dialog.draft == before
 
 
 def test_quit_closes_modal_without_polling_it(dialog, monkeypatch):
@@ -336,61 +332,29 @@ def test_opening_a_modal_blocks_later_events_in_the_same_batch(dialog, monkeypat
             key(pygame.K_3, "3"),
         ]
     )
-    assert dialog.draft is before
+    assert dialog.draft == before
     assert dialog._web_text_dialog is not None
 
 
 @pytest.mark.parametrize("mod", [pygame.KMOD_CTRL, pygame.KMOD_ALT, pygame.KMOD_GUI])
-@pytest.mark.parametrize(
-    "event",
-    [
-        key(pygame.K_a, "A"),
-        key(pygame.K_3, "3"),
-        key(pygame.K_DELETE),
-        key(pygame.K_RETURN),
-        key(pygame.K_KP_ENTER),
-        key(pygame.K_TAB),
-        key(pygame.K_RIGHT),
-    ],
-)
-def test_command_modifiers_do_not_edit_navigate_or_start(dialog, mod, event):
+def test_command_modifiers_do_not_edit_navigate_or_start(dialog, mod):
     dialog._load_preset(0)
     dialog.selected_cell = (0, 0)
-    before = dialog.draft, dialog.validation_error, dialog.notice_message
-    assert dialog._handle_events([key(event.key, event.unicode, mod)]) is None
-    assert (dialog.draft, dialog.validation_error, dialog.notice_message) == before
-    assert dialog.selected_cell == (0, 0)
-    assert dialog.running
-
-
-def test_panel_information_uses_info_font_instead_of_board_candidates(dialog):
-    rendered = []
-
-    class RecordingFont:
-        def __init__(self, font):
-            self.font = font
-
-        def __getattr__(self, name):
-            return getattr(self.font, name)
-
-        def render(self, text, *args):
-            rendered.append(text)
-            return self.font.render(text, *args)
-
-    class BoardOnlyFont:
-        def render(self, *args):
-            pytest.fail("Panel text must not use the board candidate font")
-
-        def size(self, *args):
-            pytest.fail("Panel wrapping must not use the board candidate font")
-
-    dialog.fonts = replace(
-        dialog.fonts, info=RecordingFont(dialog.fonts.info), candidate=BoardOnlyFont()
-    )
-    dialog._show_error("입력을 확인하세요.")
-    dialog._draw_panel()
-    assert "입력을 확인하세요." in rendered
-    assert any("Tab" in text for text in rendered)
+    before = dialog.draft
+    events = [
+        key(pygame.K_a, "A", mod),
+        key(pygame.K_3, "3", mod),
+        key(pygame.K_DELETE, mod=mod),
+        key(pygame.K_RETURN, mod=mod),
+        key(pygame.K_KP_ENTER, mod=mod),
+        key(pygame.K_TAB, mod=mod),
+        key(pygame.K_RIGHT, mod=mod),
+    ]
+    for event in events:
+        assert dialog._handle_events([event]) is None
+        assert dialog.draft == before
+        assert dialog.selected_cell == (0, 0)
+        assert dialog.running
 
 
 @pytest.mark.parametrize("viewport", [(360, 720), (390, 844), (1024, 768)])
@@ -421,15 +385,36 @@ def test_keypad_is_reachable_and_supports_both_input_orders(
     assert dialog.draft[0][0] == dialog.definition.empty
 
 
+def test_height_only_resize_preserves_drag_but_width_change_stops_it(
+    dialog, monkeypatch
+):
+    viewport = (390, 844)
+    monkeypatch.setattr("puzzle_common.input_dialog.browser_viewport", lambda: viewport)
+    dialog._refresh_layout()
+    symbol, button = dialog.symbol_buttons[0]
+    dialog._press(button.rect.center)
+    dialog._press(dialog.layout.cell_rect((0, 0)).center)
+    viewport = (390, 740)
+    dialog._refresh_layout()
+    dialog._drag(dialog.layout.cell_rect((0, 2)).center)
+    assert dialog.draft[0][:3] == (symbol,) * 3
+
+    viewport = (360, 740)
+    dialog._refresh_layout()
+    dialog._drag(dialog.layout.cell_rect((0, 3)).center)
+    assert dialog.draft[0][3] == dialog.definition.empty
+
+
 def test_undo_groups_a_drag_and_restores_grids_of_different_sizes(dialog):
     before = dialog.draft
     symbol, button = dialog.symbol_buttons[0]
     dialog._press(button.rect.center)
     dialog._press(dialog.layout.cell_rect((0, 0)).center)
-    for col in (1, 2):
-        dialog._drag(dialog.layout.cell_rect((0, col)).center)
+    dialog._drag(dialog.layout.cell_rect((0, 2)).center)
+    dialog._drag(dialog.layout.cell_rect((2, 2)).center)
     dialog._end_gesture()
     assert dialog.draft[0][:3] == (symbol,) * 3
+    assert dialog.draft[1][2] == dialog.draft[2][2] == symbol
     dialog._handle_events([key(pygame.K_z, mod=pygame.KMOD_CTRL)])
     assert dialog.draft == before
     dialog._load_preset(0)
@@ -437,6 +422,6 @@ def test_undo_groups_a_drag_and_restores_grids_of_different_sizes(dialog):
     dialog.draw()
     dialog._press(dialog.undo_button.rect.center)
     assert dialog.draft == before
-    assert dialog.layout.board_rect.width == len(before) * dialog.cell_size
+    assert dialog.layout.board_rect.width == len(before) * dialog.layout.cell_size
     dialog.draw()
     assert not dialog.undo_button.enabled

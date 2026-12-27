@@ -196,12 +196,6 @@ class Puzzle:
 
         return self._region_index_by_cell[self.validate_cell(cell)]
 
-    def region_label(self, cell: Cell) -> str:
-        """Return the original region label at ``cell``."""
-
-        normalized = self.validate_cell(cell)
-        return self.region_grid[normalized[0]][normalized[1]]
-
     def conflict(self, first: Cell, second: Cell) -> bool:
         """Whether two distinct cells cannot both contain cats."""
 
